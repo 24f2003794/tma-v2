@@ -1,0 +1,23 @@
+# Flask
+__pycache__/
+*.py[cod]
+venv/
+env/
+.env
+
+# Vue
+node_modules/
+dist/
+.npm/
+
+# SQLite
+*.sqlite3
+*.db
+
+# Redis/Celery
+celerybeat-schedule
+*.pid
+
+# OS-generated files
+.DS_Store
+Thumbs.db
