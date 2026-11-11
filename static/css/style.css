@@ -1,0 +1,16 @@
+:root {
+  --bs-primary: #2f5d50;
+  --bs-primary-rgb: 47, 93, 80;
+  --bs-link-color: #2f5d50;
+  --bs-link-hover-color: #1f4137;
+}
+body { background: #f4f6f5; }
+.btn-primary {
+  --bs-btn-bg: #2f5d50; --bs-btn-border-color: #2f5d50;
+  --bs-btn-hover-bg: #1f4137; --bs-btn-hover-border-color: #1f4137;
+  --bs-btn-active-bg: #1f4137; --bs-btn-active-border-color: #1f4137;
+  --bs-btn-disabled-bg: #2f5d50; --bs-btn-disabled-border-color: #2f5d50;
+}
+.navbar-tma { background: #1f2f2a; }
+.auth-card { max-width: 440px; }
+.role-badge { background: #e3ece8; color: #1f4137; font-weight: 600; }

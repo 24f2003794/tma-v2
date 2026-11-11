@@ -1,30 +1,63 @@
-from flask import Flask
-from models import db, User
+import os
+from datetime import timedelta
+
+from flask import Flask, jsonify, render_template
+from flask_cors import CORS
+from flask_jwt_extended import JWTManager
+from werkzeug.security import generate_password_hash
+
+from models import ROLE_ADMIN, User, db
+from routes import api
 
 app = Flask(__name__)
+CORS(app)
 
 app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///tma.sqlite3'
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+app.config['JWT_SECRET_KEY'] = os.environ.get('JWT_SECRET_KEY', 'random-secret-key')
+app.config['JWT_ACCESS_TOKEN_EXPIRES'] = timedelta(hours=8)
 
 db.init_app(app)
+jwt = JWTManager(app)
+app.register_blueprint(api)
+
+
+@jwt.unauthorized_loader
+def missing_token(reason):
+    return jsonify({'message': 'Login required'}), 401
+
+
+@jwt.invalid_token_loader
+def invalid_token(reason):
+    return jsonify({'message': 'Invalid token. Please log in again.'}), 401
+
+
+@jwt.expired_token_loader
+def expired_token(jwt_header, jwt_payload):
+    return jsonify({'message': 'Session expired. Please log in again.'}), 401
+
+
+@app.route('/')
+def index():
+    return render_template('index.html')
+
 
 def setup_database():
     with app.app_context():
         db.create_all()
-        
-        admin_exists = User.query.filter_by(role='Admin').first()
-        if not admin_exists:
-            admin_user = User(
+        if not User.query.filter_by(role=ROLE_ADMIN).first():
+            admin_password = os.environ.get('ADMIN_PASSWORD', 'Admin@123')
+            db.session.add(User(
                 username='SuperAdmin',
                 email='admin@tma.com',
-                password='adminpassword',
-                role='Admin'
-            )
-            db.session.add(admin_user)
+                password=generate_password_hash(admin_password),
+                role=ROLE_ADMIN,
+            ))
             db.session.commit()
-            print("Database created and Admin user successfully initialized.")
+            print('Database created and Admin user initialized.')
         else:
-            print("Database already exists and Admin is present.")
+            print('Database ready; Admin already exists.')
+
 
 if __name__ == '__main__':
     setup_database()

@@ -1,0 +1,32 @@
+const routes = [
+  { path: '/', redirect: () => (auth.user ? ROLE_HOME[auth.user.role] : '/login') },
+
+  { path: '/login', component: LoginPage, meta: { guestOnly: true } },
+  { path: '/register', component: RegisterPage, meta: { guestOnly: true } },
+
+  { path: '/admin', component: AdminDashboard, meta: { roles: ['Admin'] } },
+  { path: '/staff', component: StaffDashboard, meta: { roles: ['Trek Staff'] } },
+  { path: '/trekker', component: TrekkerDashboard, meta: { roles: ['Trekker'] } },
+
+  { path: '/:pathMatch(.*)*', component: NotFound },
+];
+
+const router = VueRouter.createRouter({
+  history: VueRouter.createWebHashHistory(),
+  routes,
+});
+
+router.beforeEach((to) => {
+  if (to.meta.guestOnly && auth.token && auth.user) {
+    return ROLE_HOME[auth.user.role];
+  }
+  if (to.meta.roles) {
+    if (!auth.token || !auth.user) return '/login';
+    if (!to.meta.roles.includes(auth.user.role)) return ROLE_HOME[auth.user.role];
+  }
+});
+
+Vue.createApp({
+  components: { AppNavbar },
+  template: `<app-navbar></app-navbar><router-view></router-view>`,
+}).use(router).mount('#app');
