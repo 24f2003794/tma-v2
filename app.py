@@ -6,6 +6,7 @@ from flask_cors import CORS
 from flask_jwt_extended import JWTManager
 from werkzeug.security import generate_password_hash
 
+from admin_routes import admin_api
 from models import ROLE_ADMIN, User, db
 from routes import api
 
@@ -14,13 +15,13 @@ CORS(app)
 
 app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///tma.sqlite3'
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
-app.config['JWT_SECRET_KEY'] = os.environ.get('JWT_SECRET_KEY', 'random-secret-key')
+app.config['JWT_SECRET_KEY'] = os.environ.get('JWT_SECRET_KEY', 'change-me-in-production-please')
 app.config['JWT_ACCESS_TOKEN_EXPIRES'] = timedelta(hours=8)
 
 db.init_app(app)
 jwt = JWTManager(app)
 app.register_blueprint(api)
-
+app.register_blueprint(admin_api)
 
 @jwt.unauthorized_loader
 def missing_token(reason):
@@ -35,7 +36,6 @@ def invalid_token(reason):
 @jwt.expired_token_loader
 def expired_token(jwt_header, jwt_payload):
     return jsonify({'message': 'Session expired. Please log in again.'}), 401
-
 
 @app.route('/')
 def index():

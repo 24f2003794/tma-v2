@@ -63,7 +63,7 @@ const LoginPage = {
       try {
         const data = await apiFetch('/login', { method: 'POST', body: { email: email.value, password: password.value } });
         auth.setSession(data.access_token, data.user);
-        router.push(ROLE_HOME[data.user.role]);
+        router.push(ROLE_HOME[data.user.role]);   // role-specific dashboard
       } catch (e) {
         error.value = e.message;
       } finally {
@@ -169,7 +169,6 @@ function makeDashboard(title, endpoint) {
   };
 }
 
-const AdminDashboard = makeDashboard('Admin dashboard', '/admin/dashboard');
 const StaffDashboard = makeDashboard('Trek staff dashboard', '/staff/dashboard');
 const TrekkerDashboard = makeDashboard('Trekker dashboard', '/trekker/dashboard');
 

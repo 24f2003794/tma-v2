@@ -4,7 +4,19 @@ const routes = [
   { path: '/login', component: LoginPage, meta: { guestOnly: true } },
   { path: '/register', component: RegisterPage, meta: { guestOnly: true } },
 
-  { path: '/admin', component: AdminDashboard, meta: { roles: ['Admin'] } },
+  {
+    path: '/admin',
+    component: AdminLayout,
+    meta: { roles: ['Admin'] },
+    children: [
+      { path: '', component: AdminHome },
+      { path: 'treks', component: AdminTreks },
+      { path: 'staff', component: AdminStaff },
+      { path: 'users', component: AdminUsers },
+      { path: 'bookings', component: AdminBookings },
+    ],
+  },
+
   { path: '/staff', component: StaffDashboard, meta: { roles: ['Trek Staff'] } },
   { path: '/trekker', component: TrekkerDashboard, meta: { roles: ['Trekker'] } },
 
@@ -26,7 +38,10 @@ router.beforeEach((to) => {
   }
 });
 
-Vue.createApp({
+const app = Vue.createApp({
   components: { AppNavbar },
   template: `<app-navbar></app-navbar><router-view></router-view>`,
-}).use(router).mount('#app');
+});
+app.component('status-badge', StatusBadge);
+app.use(router);
+app.mount('#app');

@@ -14,3 +14,4 @@ body { background: #f4f6f5; }
 .navbar-tma { background: #1f2f2a; }
 .auth-card { max-width: 440px; }
 .role-badge { background: #e3ece8; color: #1f4137; font-weight: 600; }
+.nav-pills { --bs-nav-pills-link-active-bg: #2f5d50; }

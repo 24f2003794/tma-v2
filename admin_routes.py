@@ -1,0 +1,323 @@
+from datetime import datetime
+
+from flask import Blueprint, jsonify, request
+from sqlalchemy import func, or_
+from werkzeug.security import generate_password_hash
+
+from auth_utils import roles_required
+from models import (ROLE_ADMIN, ROLE_STAFF, ROLE_TREKKER,
+                    Booking, StaffProfile, Trek, User, db)
+from routes import clean, get_json_data, validate_new_account
+
+admin_api = Blueprint('admin_api', __name__, url_prefix='/api/admin')
+
+DIFFICULTIES = ['Easy', 'Moderate', 'Hard']
+TREK_STATUSES = ['Pending', 'Approved', 'Open', 'Closed', 'Completed']
+BOOKING_STATUSES = ['Booked', 'Cancelled', 'Completed']
+
+
+def search_filter(q, id_column, *name_columns):
+    conditions = [col.ilike(f'%{q}%') for col in name_columns]
+    if q.isdigit():
+        conditions.append(id_column == int(q))
+    return or_(*conditions)
+
+
+def trek_to_dict(t):
+    return {
+        'trek_id': t.trek_id,
+        'name': t.name,
+        'location': t.location,
+        'description': t.description,
+        'difficulty': t.difficulty,
+        'duration_days': t.duration_days,
+        'available_slots': t.available_slots,
+        'status': t.status,
+        'start_date': t.start_date.strftime('%Y-%m-%d'),
+        'end_date': t.end_date.strftime('%Y-%m-%d'),
+        'staff_id': t.staff_id,
+        'staff_name': f'{t.staff.first_name} {t.staff.last_name}' if t.staff else None,
+        'booking_count': sum(1 for b in t.bookings if b.status != 'Cancelled'),
+    }
+
+
+def staff_to_dict(s):
+    return {
+        'staff_id': s.staff_id,
+        'user_id': s.user_id,
+        'username': s.user.username,
+        'email': s.user.email,
+        'first_name': s.first_name,
+        'last_name': s.last_name,
+        'contact_details': s.contact_details,
+        'is_active': s.user.is_active,
+        'assigned_treks': [t.name for t in s.assigned_treks],
+    }
+
+
+def read_trek_data(data):
+    name = clean(data.get('name'))
+    location = clean(data.get('location'))
+    difficulty = data.get('difficulty')
+    status = data.get('status') or 'Pending'
+
+    if not name or not location:
+        return 'Trek name and location are required', None
+    if difficulty not in DIFFICULTIES:
+        return 'Difficulty must be Easy, Moderate or Hard', None
+    if status not in TREK_STATUSES:
+        return 'Invalid trek status', None
+
+    try:
+        slots = int(data.get('available_slots'))
+    except (TypeError, ValueError):
+        return 'Available slots must be a number', None
+    if slots < 0:
+        return 'Available slots cannot be negative', None
+
+    try:
+        start = datetime.strptime(data.get('start_date') or '', '%Y-%m-%d')
+        end = datetime.strptime(data.get('end_date') or '', '%Y-%m-%d')
+    except (TypeError, ValueError):
+        return 'Enter valid start and end dates', None
+    if end < start:
+        return 'End date cannot be before start date', None
+
+    return None, {
+        'name': name,
+        'location': location,
+        'description': clean(data.get('description')) or None,
+        'difficulty': difficulty,
+        'available_slots': slots,
+        'status': status,
+        'start_date': start,
+        'end_date': end,
+        'duration_days': (end - start).days + 1,   # calculated, so it can never disagree with the dates
+    }
+
+@admin_api.route('/dashboard', methods=['GET'])
+@roles_required(ROLE_ADMIN)
+def dashboard():
+    treks_by_status = {s: Trek.query.filter_by(status=s).count() for s in TREK_STATUSES}
+    bookings_by_status = {s: Booking.query.filter_by(status=s).count() for s in BOOKING_STATUSES}
+
+    # top 5 treks by number of (non-cancelled) bookings
+    booking_count = func.count(Booking.booking_id)
+    rows = (db.session.query(Trek.name, booking_count)
+            .join(Booking, Booking.trek_id == Trek.trek_id)
+            .filter(Booking.status != 'Cancelled')
+            .group_by(Trek.trek_id)
+            .order_by(booking_count.desc())
+            .limit(5)
+            .all())
+
+    return jsonify({
+        'total_treks': Trek.query.count(),
+        'total_users': User.query.filter_by(role=ROLE_TREKKER).count(),
+        'total_staff': StaffProfile.query.count(),
+        'total_bookings': Booking.query.count(),
+        'treks_by_status': treks_by_status,
+        'bookings_by_status': bookings_by_status,
+        'popular_treks': [{'name': name, 'bookings': count} for name, count in rows],
+    }), 200
+
+
+@admin_api.route('/treks', methods=['GET'])
+@roles_required(ROLE_ADMIN)
+def list_treks():
+    q = clean(request.args.get('q'))
+    query = Trek.query
+    if q:
+        query = query.filter(search_filter(q, Trek.trek_id, Trek.name))
+    treks = query.order_by(Trek.trek_id.desc()).all()
+    return jsonify([trek_to_dict(t) for t in treks]), 200
+
+
+@admin_api.route('/treks', methods=['POST'])
+@roles_required(ROLE_ADMIN)
+def create_trek():
+    error, values = read_trek_data(get_json_data())
+    if error:
+        return jsonify({'message': error}), 400
+
+    trek = Trek(**values)
+    db.session.add(trek)
+    db.session.commit()
+    return jsonify({'message': 'Trek created', 'trek': trek_to_dict(trek)}), 201
+
+
+@admin_api.route('/treks/<int:trek_id>', methods=['PUT'])
+@roles_required(ROLE_ADMIN)
+def update_trek(trek_id):
+    trek = db.session.get(Trek, trek_id)
+    if not trek:
+        return jsonify({'message': 'Trek not found'}), 404
+
+    error, values = read_trek_data(get_json_data())
+    if error:
+        return jsonify({'message': error}), 400
+
+    for field, value in values.items():
+        setattr(trek, field, value)
+    db.session.commit()
+    return jsonify({'message': 'Trek updated', 'trek': trek_to_dict(trek)}), 200
+
+
+@admin_api.route('/treks/<int:trek_id>', methods=['DELETE'])
+@roles_required(ROLE_ADMIN)
+def delete_trek(trek_id):
+    trek = db.session.get(Trek, trek_id)
+    if not trek:
+        return jsonify({'message': 'Trek not found'}), 404
+    if trek.bookings:
+        return jsonify({'message': 'This trek has bookings, so it cannot be deleted. '
+                                   'Set its status to Closed or Completed instead.'}), 400
+
+    db.session.delete(trek)
+    db.session.commit()
+    return jsonify({'message': 'Trek deleted'}), 200
+
+
+@admin_api.route('/treks/<int:trek_id>/assign', methods=['PUT'])
+@roles_required(ROLE_ADMIN)
+def assign_staff(trek_id):
+    trek = db.session.get(Trek, trek_id)
+    if not trek:
+        return jsonify({'message': 'Trek not found'}), 404
+
+    staff_id = get_json_data().get('staff_id')
+    if staff_id in (None, ''):
+        trek.staff_id = None
+        message = 'Staff unassigned'
+    else:
+        try:
+            staff = db.session.get(StaffProfile, int(staff_id))
+        except (TypeError, ValueError):
+            staff = None
+        if not staff:
+            return jsonify({'message': 'Staff member not found'}), 404
+        if not staff.user.is_active:
+            return jsonify({'message': 'This staff member is blacklisted and cannot be assigned'}), 400
+        trek.staff_id = staff.staff_id
+        message = f'{staff.first_name} {staff.last_name} assigned to {trek.name}'
+
+    db.session.commit()
+    return jsonify({'message': message}), 200
+
+
+@admin_api.route('/staff', methods=['GET'])
+@roles_required(ROLE_ADMIN)
+def list_staff():
+    q = clean(request.args.get('q'))
+    query = StaffProfile.query.join(User)
+    if q:
+        query = query.filter(search_filter(q, StaffProfile.staff_id, StaffProfile.first_name,
+                                           StaffProfile.last_name, User.username))
+    staff = query.order_by(StaffProfile.staff_id).all()
+    return jsonify([staff_to_dict(s) for s in staff]), 200
+
+
+@admin_api.route('/staff', methods=['POST'])
+@roles_required(ROLE_ADMIN)
+def create_staff():
+    data = get_json_data()
+    error, values = validate_new_account(data)
+    if error:
+        return jsonify({'message': error}), 400
+
+    first_name = clean(data.get('first_name'))
+    last_name = clean(data.get('last_name'))
+    if not first_name or not last_name:
+        return jsonify({'message': 'First name and last name are required'}), 400
+
+    user = User(
+        username=values['username'],
+        email=values['email'],
+        password=generate_password_hash(values['password']),
+        role=ROLE_STAFF,
+    )
+    db.session.add(user)
+    db.session.flush()
+
+    db.session.add(StaffProfile(
+        user_id=user.user_id,
+        first_name=first_name,
+        last_name=last_name,
+        contact_details=clean(data.get('contact_details')) or None,
+    ))
+    db.session.commit()
+    return jsonify({'message': 'Trek staff created'}), 201
+
+
+@admin_api.route('/staff/<int:staff_id>', methods=['PUT'])
+@roles_required(ROLE_ADMIN)
+def update_staff(staff_id):
+    staff = db.session.get(StaffProfile, staff_id)
+    if not staff:
+        return jsonify({'message': 'Staff member not found'}), 404
+
+    data = get_json_data()
+    first_name = clean(data.get('first_name'))
+    last_name = clean(data.get('last_name'))
+    if not first_name or not last_name:
+        return jsonify({'message': 'First name and last name are required'}), 400
+
+    staff.first_name = first_name
+    staff.last_name = last_name
+    staff.contact_details = clean(data.get('contact_details')) or None
+    db.session.commit()
+    return jsonify({'message': 'Staff details updated'}), 200
+
+
+@admin_api.route('/users', methods=['GET'])
+@roles_required(ROLE_ADMIN)
+def list_users():
+    q = clean(request.args.get('q'))
+    query = User.query.filter_by(role=ROLE_TREKKER)
+    if q:
+        query = query.filter(search_filter(q, User.user_id, User.username))
+    users = query.order_by(User.user_id).all()
+
+    result = []
+    for u in users:
+        item = u.to_dict()
+        item['joined'] = u.created_at.strftime('%Y-%m-%d')
+        item['booking_count'] = len(u.bookings)
+        result.append(item)
+    return jsonify(result), 200
+
+
+@admin_api.route('/users/<int:user_id>/toggle', methods=['PUT'])
+@roles_required(ROLE_ADMIN)
+def toggle_user(user_id):
+    user = db.session.get(User, user_id)
+    if not user:
+        return jsonify({'message': 'User not found'}), 404
+    if user.role == ROLE_ADMIN:
+        return jsonify({'message': 'The admin account cannot be blacklisted'}), 400
+
+    user.is_active = not user.is_active
+    db.session.commit()
+    action = 'reactivated' if user.is_active else 'blacklisted'
+    return jsonify({'message': f'{user.username} has been {action}'}), 200
+
+
+@admin_api.route('/bookings', methods=['GET'])
+@roles_required(ROLE_ADMIN)
+def list_bookings():
+    status = clean(request.args.get('status'))
+    query = Booking.query
+    if status in BOOKING_STATUSES:
+        query = query.filter_by(status=status)
+    bookings = query.order_by(Booking.booking_date.desc()).all()
+
+    return jsonify([{
+        'booking_id': b.booking_id,
+        'username': b.user.username,
+        'trek_name': b.trek.name,
+        'location': b.trek.location,
+        'booking_date': b.booking_date.strftime('%Y-%m-%d'),
+        'status': b.status,
+        'payment_status': b.payment_status,
+        'trek_status': b.trek.status,
+    } for b in bookings]), 200
