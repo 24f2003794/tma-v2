@@ -17,7 +17,8 @@ const routes = [
     ],
   },
 
-  { path: '/staff', component: StaffDashboard, meta: { roles: ['Trek Staff'] } },
+  { path: '/staff', component: StaffHome, meta: { roles: ['Trek Staff'] } },
+  { path: '/staff/treks/:id', component: StaffTrekDetail, meta: { roles: ['Trek Staff'] } },
   { path: '/trekker', component: TrekkerDashboard, meta: { roles: ['Trekker'] } },
 
   { path: '/:pathMatch(.*)*', component: NotFound },

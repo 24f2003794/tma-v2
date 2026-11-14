@@ -9,6 +9,7 @@ from werkzeug.security import generate_password_hash
 from admin_routes import admin_api
 from models import ROLE_ADMIN, User, db
 from routes import api
+from staff_routes import staff_api
 
 app = Flask(__name__)
 CORS(app)
@@ -22,6 +23,7 @@ db.init_app(app)
 jwt = JWTManager(app)
 app.register_blueprint(api)
 app.register_blueprint(admin_api)
+app.register_blueprint(staff_api)
 
 @jwt.unauthorized_loader
 def missing_token(reason):

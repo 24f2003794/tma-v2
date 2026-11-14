@@ -11,7 +11,6 @@ api = Blueprint('api', __name__, url_prefix='/api')
 
 EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
 
-
 def get_json_data():
     return request.get_json(silent=True) or {}
 
@@ -36,7 +35,6 @@ def validate_new_account(data):
     if User.query.filter_by(username=username).first():
         return 'Username already taken', None
     return None, {'username': username, 'email': email, 'password': password}
-
 
 @api.route('/register', methods=['POST'])
 def register():
@@ -78,13 +76,6 @@ def login():
 @roles_required(ROLE_ADMIN, ROLE_STAFF, ROLE_TREKKER)
 def me():
     return jsonify(g.current_user.to_dict()), 200
-
-
-@api.route('/staff/dashboard', methods=['GET'])
-@roles_required(ROLE_STAFF)
-def staff_dashboard():
-    return jsonify({'message': f'Welcome, {g.current_user.username}', 'role': ROLE_STAFF}), 200
-
 
 @api.route('/trekker/dashboard', methods=['GET'])
 @roles_required(ROLE_TREKKER)

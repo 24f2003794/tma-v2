@@ -3,7 +3,7 @@
 const { ref, computed, onMounted } = Vue;
 
 const DIFFICULTIES = ['Easy', 'Moderate', 'Hard'];
-const TREK_STATUSES = ['Pending', 'Approved', 'Open', 'Closed', 'Completed'];
+const TREK_STATUSES = ['Pending', 'Approved', 'Open', 'Closed', 'Ongoing', 'Completed'];
 const BOOKING_STATUSES = ['Booked', 'Cancelled', 'Completed'];
 
 const StatusBadge = {
@@ -12,7 +12,7 @@ const StatusBadge = {
     return {
       colors: {
         Pending: 'bg-secondary', Approved: 'bg-info text-dark', Open: 'bg-success',
-        Closed: 'bg-warning text-dark', Completed: 'bg-dark',
+        Closed: 'bg-warning text-dark', Ongoing: 'bg-primary', Completed: 'bg-dark',
         Booked: 'bg-success', Cancelled: 'bg-danger',
       },
     };

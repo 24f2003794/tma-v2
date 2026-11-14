@@ -12,9 +12,8 @@ from routes import clean, get_json_data, validate_new_account
 admin_api = Blueprint('admin_api', __name__, url_prefix='/api/admin')
 
 DIFFICULTIES = ['Easy', 'Moderate', 'Hard']
-TREK_STATUSES = ['Pending', 'Approved', 'Open', 'Closed', 'Completed']
+TREK_STATUSES = ['Pending', 'Approved', 'Open', 'Closed', 'Ongoing', 'Completed']
 BOOKING_STATUSES = ['Booked', 'Cancelled', 'Completed']
-
 
 def search_filter(q, id_column, *name_columns):
     conditions = [col.ilike(f'%{q}%') for col in name_columns]
@@ -92,7 +91,7 @@ def read_trek_data(data):
         'status': status,
         'start_date': start,
         'end_date': end,
-        'duration_days': (end - start).days + 1,   # calculated, so it can never disagree with the dates
+        'duration_days': (end - start).days + 1,
     }
 
 @admin_api.route('/dashboard', methods=['GET'])
@@ -101,7 +100,6 @@ def dashboard():
     treks_by_status = {s: Trek.query.filter_by(status=s).count() for s in TREK_STATUSES}
     bookings_by_status = {s: Booking.query.filter_by(status=s).count() for s in BOOKING_STATUSES}
 
-    # top 5 treks by number of (non-cancelled) bookings
     booking_count = func.count(Booking.booking_id)
     rows = (db.session.query(Trek.name, booking_count)
             .join(Booking, Booking.trek_id == Trek.trek_id)
@@ -120,7 +118,6 @@ def dashboard():
         'bookings_by_status': bookings_by_status,
         'popular_treks': [{'name': name, 'bookings': count} for name, count in rows],
     }), 200
-
 
 @admin_api.route('/treks', methods=['GET'])
 @roles_required(ROLE_ADMIN)
@@ -204,7 +201,6 @@ def assign_staff(trek_id):
     db.session.commit()
     return jsonify({'message': message}), 200
 
-
 @admin_api.route('/staff', methods=['GET'])
 @roles_required(ROLE_ADMIN)
 def list_staff():
@@ -268,7 +264,6 @@ def update_staff(staff_id):
     db.session.commit()
     return jsonify({'message': 'Staff details updated'}), 200
 
-
 @admin_api.route('/users', methods=['GET'])
 @roles_required(ROLE_ADMIN)
 def list_users():
@@ -286,7 +281,6 @@ def list_users():
         result.append(item)
     return jsonify(result), 200
 
-
 @admin_api.route('/users/<int:user_id>/toggle', methods=['PUT'])
 @roles_required(ROLE_ADMIN)
 def toggle_user(user_id):
@@ -300,7 +294,6 @@ def toggle_user(user_id):
     db.session.commit()
     action = 'reactivated' if user.is_active else 'blacklisted'
     return jsonify({'message': f'{user.username} has been {action}'}), 200
-
 
 @admin_api.route('/bookings', methods=['GET'])
 @roles_required(ROLE_ADMIN)

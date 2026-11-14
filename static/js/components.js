@@ -169,7 +169,6 @@ function makeDashboard(title, endpoint) {
   };
 }
 
-const StaffDashboard = makeDashboard('Trek staff dashboard', '/staff/dashboard');
 const TrekkerDashboard = makeDashboard('Trekker dashboard', '/trekker/dashboard');
 
 const NotFound = {
