@@ -143,34 +143,6 @@ const RegisterPage = {
   },
 };
 
-function makeDashboard(title, endpoint) {
-  return {
-    template: `
-      <div class="container py-4">
-        <h1 class="h3 mb-3">{{ title }}</h1>
-        <div v-if="error" class="alert alert-danger">{{ error }}</div>
-        <div v-else-if="message" class="card shadow-sm">
-          <div class="card-body">
-            <p class="mb-1 fw-semibold">{{ message }}</p>
-            <p class="text-muted small mb-0">Dashboard features are built in the next milestones.</p>
-          </div>
-        </div>
-        <div v-else class="text-muted">Loading…</div>
-      </div>`,
-    setup() {
-      const message = Vue.ref('');
-      const error = Vue.ref('');
-      Vue.onMounted(async () => {
-        try { message.value = (await apiFetch(endpoint)).message; }
-        catch (e) { error.value = e.message; }
-      });
-      return { title, message, error };
-    },
-  };
-}
-
-const TrekkerDashboard = makeDashboard('Trekker dashboard', '/trekker/dashboard');
-
 const NotFound = {
   template: `<div class="container py-5 text-center"><h1 class="h4">Page not found</h1>
              <router-link to="/">Go to home</router-link></div>`,

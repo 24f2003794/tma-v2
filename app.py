@@ -10,6 +10,7 @@ from admin_routes import admin_api
 from models import ROLE_ADMIN, User, db
 from routes import api
 from staff_routes import staff_api
+from trekker_routes import trekker_api
 
 app = Flask(__name__)
 CORS(app)
@@ -24,6 +25,7 @@ jwt = JWTManager(app)
 app.register_blueprint(api)
 app.register_blueprint(admin_api)
 app.register_blueprint(staff_api)
+app.register_blueprint(trekker_api)
 
 @jwt.unauthorized_loader
 def missing_token(reason):
@@ -59,7 +61,6 @@ def setup_database():
             print('Database created and Admin user initialized.')
         else:
             print('Database ready; Admin already exists.')
-
 
 if __name__ == '__main__':
     setup_database()

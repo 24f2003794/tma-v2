@@ -1,0 +1,136 @@
+from flask import Blueprint, g, jsonify, request
+from werkzeug.security import check_password_hash, generate_password_hash
+
+from auth_utils import roles_required
+from models import ROLE_TREKKER, Booking, Trek, User, db
+from routes import EMAIL_RE, clean, get_json_data
+
+trekker_api = Blueprint('trekker_api', __name__, url_prefix='/api/trekker')
+
+DURATION_RANGES = {'short': (1, 3), 'medium': (4, 7), 'long': (8, 999)}
+
+@trekker_api.route('/dashboard', methods=['GET'])
+@roles_required(ROLE_TREKKER)
+def dashboard():
+    user_id = g.current_user.user_id
+    return jsonify({
+        'open_treks': Trek.query.filter(Trek.status == 'Open', Trek.available_slots > 0).count(),
+        'booked_treks': Booking.query.filter_by(user_id=user_id, status='Booked').count(),
+        'completed_treks': Booking.query.filter_by(user_id=user_id, status='Completed').count(),
+    }), 200
+
+
+@trekker_api.route('/treks', methods=['GET'])
+@roles_required(ROLE_TREKKER)
+def list_treks():
+    q = clean(request.args.get('q'))
+    location = clean(request.args.get('location'))
+    difficulty = clean(request.args.get('difficulty'))
+    duration = clean(request.args.get('duration'))
+
+    query = Trek.query.filter(Trek.status.in_(['Approved', 'Open']))
+    if q:
+        query = query.filter(Trek.name.ilike(f'%{q}%'))
+    if location:
+        query = query.filter(Trek.location.ilike(f'%{location}%'))
+    if difficulty:
+        query = query.filter(Trek.difficulty == difficulty)
+    if duration in DURATION_RANGES:
+        low, high = DURATION_RANGES[duration]
+        query = query.filter(Trek.duration_days.between(low, high))
+    treks = query.order_by(Trek.start_date).all()
+
+    my_bookings = Booking.query.filter(Booking.user_id == g.current_user.user_id,
+                                       Booking.status != 'Cancelled').all()
+    booked_ids = {b.trek_id for b in my_bookings}
+
+    return jsonify([{
+        'trek_id': t.trek_id,
+        'name': t.name,
+        'location': t.location,
+        'description': t.description,
+        'difficulty': t.difficulty,
+        'duration_days': t.duration_days,
+        'available_slots': t.available_slots,
+        'status': t.status,
+        'start_date': t.start_date.strftime('%Y-%m-%d'),
+        'end_date': t.end_date.strftime('%Y-%m-%d'),
+        'booked': t.trek_id in booked_ids,
+    } for t in treks]), 200
+
+
+@trekker_api.route('/treks/<int:trek_id>/book', methods=['POST'])
+@roles_required(ROLE_TREKKER)
+def book_trek(trek_id):
+    trek = db.session.get(Trek, trek_id)
+    if not trek:
+        return jsonify({'message': 'Trek not found'}), 404
+
+    if trek.status != 'Open':
+        return jsonify({'message': 'Bookings are not open for this trek'}), 400
+
+    already = Booking.query.filter(Booking.user_id == g.current_user.user_id,
+                                   Booking.trek_id == trek_id,
+                                   Booking.status != 'Cancelled').first()
+    if already:
+        return jsonify({'message': 'You have already booked this trek'}), 400
+
+    if trek.available_slots <= 0:
+        return jsonify({'message': 'Sorry, this trek is full'}), 400
+
+    db.session.add(Booking(user_id=g.current_user.user_id, trek_id=trek_id))
+    trek.available_slots -= 1
+    db.session.commit()
+    return jsonify({'message': f'You have booked {trek.name}'}), 201
+
+
+@trekker_api.route('/bookings', methods=['GET'])
+@roles_required(ROLE_TREKKER)
+def my_bookings():
+    bookings = (Booking.query.filter_by(user_id=g.current_user.user_id)
+                .order_by(Booking.booking_date.desc()).all())
+
+    return jsonify([{
+        'booking_id': b.booking_id,
+        'trek_name': b.trek.name,
+        'location': b.trek.location,
+        'difficulty': b.trek.difficulty,
+        'duration_days': b.trek.duration_days,
+        'start_date': b.trek.start_date.strftime('%Y-%m-%d'),
+        'end_date': b.trek.end_date.strftime('%Y-%m-%d'),
+        'booking_date': b.booking_date.strftime('%Y-%m-%d'),
+        'status': b.status,
+        'payment_status': b.payment_status,
+        'trek_status': b.trek.status,
+    } for b in bookings]), 200
+
+
+@trekker_api.route('/profile', methods=['PUT'])
+@roles_required(ROLE_TREKKER)
+def update_profile():
+    user = g.current_user
+    data = get_json_data()
+    username = clean(data.get('username'))
+    email = clean(data.get('email')).lower()
+    new_password = data.get('new_password') or ''
+
+    if len(username) < 3:
+        return jsonify({'message': 'Username must be at least 3 characters'}), 400
+    if not EMAIL_RE.match(email):
+        return jsonify({'message': 'Enter a valid email address'}), 400
+    if User.query.filter(User.email == email, User.user_id != user.user_id).first():
+        return jsonify({'message': 'Email already registered'}), 400
+    if User.query.filter(User.username == username, User.user_id != user.user_id).first():
+        return jsonify({'message': 'Username already taken'}), 400
+
+    if new_password:
+        if len(new_password) < 6:
+            return jsonify({'message': 'New password must be at least 6 characters'}), 400
+        if not check_password_hash(user.password, data.get('current_password') or ''):
+            return jsonify({'message': 'Current password is incorrect'}), 400
+        user.password = generate_password_hash(new_password)
+
+    user.username = username
+    user.email = email
+    db.session.commit()
+    return jsonify({'message': 'Profile updated', 'user': user.to_dict()}), 200

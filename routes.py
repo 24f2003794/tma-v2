@@ -76,8 +76,3 @@ def login():
 @roles_required(ROLE_ADMIN, ROLE_STAFF, ROLE_TREKKER)
 def me():
     return jsonify(g.current_user.to_dict()), 200
-
-@api.route('/trekker/dashboard', methods=['GET'])
-@roles_required(ROLE_TREKKER)
-def trekker_dashboard():
-    return jsonify({'message': f'Welcome, {g.current_user.username}', 'role': ROLE_TREKKER}), 200
