@@ -19,7 +19,6 @@ def dashboard():
         'completed_treks': Booking.query.filter_by(user_id=user_id, status='Completed').count(),
     }), 200
 
-
 @trekker_api.route('/treks', methods=['GET'])
 @roles_required(ROLE_TREKKER)
 def list_treks():
@@ -58,7 +57,6 @@ def list_treks():
         'booked': t.trek_id in booked_ids,
     } for t in treks]), 200
 
-
 @trekker_api.route('/treks/<int:trek_id>/book', methods=['POST'])
 @roles_required(ROLE_TREKKER)
 def book_trek(trek_id):
@@ -74,12 +72,12 @@ def book_trek(trek_id):
                                    Booking.status != 'Cancelled').first()
     if already:
         return jsonify({'message': 'You have already booked this trek'}), 400
-
-    if trek.available_slots <= 0:
+    slot_taken = Trek.query.filter(Trek.trek_id == trek_id, Trek.available_slots > 0).update(
+        {'available_slots': Trek.available_slots - 1}, synchronize_session=False)
+    if not slot_taken:
         return jsonify({'message': 'Sorry, this trek is full'}), 400
 
     db.session.add(Booking(user_id=g.current_user.user_id, trek_id=trek_id))
-    trek.available_slots -= 1
     db.session.commit()
     return jsonify({'message': f'You have booked {trek.name}'}), 201
 
@@ -102,8 +100,26 @@ def my_bookings():
         'status': b.status,
         'payment_status': b.payment_status,
         'trek_status': b.trek.status,
+        'completed_on': b.trek.completed_on.strftime('%Y-%m-%d') if b.trek.completed_on else None,
+        'can_cancel': b.status == 'Booked' and b.trek.status not in ('Ongoing', 'Completed'),
     } for b in bookings]), 200
 
+
+@trekker_api.route('/bookings/<int:booking_id>/cancel', methods=['PUT'])
+@roles_required(ROLE_TREKKER)
+def cancel_booking(booking_id):
+    booking = db.session.get(Booking, booking_id)
+    if not booking or booking.user_id != g.current_user.user_id:
+        return jsonify({'message': 'Booking not found'}), 404
+    if booking.status != 'Booked':
+        return jsonify({'message': f'A {booking.status.lower()} booking cannot be cancelled'}), 400
+    if booking.trek.status in ('Ongoing', 'Completed'):
+        return jsonify({'message': 'You cannot cancel once the trek has started'}), 400
+
+    booking.status = 'Cancelled'
+    booking.trek.available_slots += 1
+    db.session.commit()
+    return jsonify({'message': 'Booking cancelled'}), 200
 
 @trekker_api.route('/profile', methods=['PUT'])
 @roles_required(ROLE_TREKKER)

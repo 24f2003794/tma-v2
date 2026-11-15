@@ -3,6 +3,7 @@ from flask import Blueprint, g, jsonify
 from auth_utils import roles_required
 from models import ROLE_STAFF, Booking, Trek, db
 from routes import get_json_data
+from trek_utils import complete_trek
 
 staff_api = Blueprint('staff_api', __name__, url_prefix='/api/staff')
 
@@ -40,6 +41,7 @@ def trek_to_dict(t):
         'status': t.status,
         'start_date': t.start_date.strftime('%Y-%m-%d'),
         'end_date': t.end_date.strftime('%Y-%m-%d'),
+        'completed_on': t.completed_on.strftime('%Y-%m-%d') if t.completed_on else None,
         'registered_count': len(registered_bookings(t)),
         'next_statuses': ALLOWED_CHANGES.get(t.status, []),
     }
@@ -58,7 +60,6 @@ def dashboard():
         'treks': trek_list,
     }), 200
 
-
 @staff_api.route('/treks/<int:trek_id>', methods=['GET'])
 @roles_required(ROLE_STAFF)
 def trek_detail(trek_id):
@@ -74,7 +75,7 @@ def trek_detail(trek_id):
         'booking_date': b.booking_date.strftime('%Y-%m-%d'),
         'status': b.status,
         'payment_status': b.payment_status,
-    } for b in registered_bookings(trek)]
+    } for b in sorted(trek.bookings, key=lambda b: b.booking_date)]
     return jsonify(data), 200
 
 
@@ -112,11 +113,9 @@ def update_status(trek_id):
             return jsonify({'message': 'This trek is still waiting for admin approval'}), 400
         return jsonify({'message': f'A trek that is {trek.status} cannot be changed to {new_status}'}), 400
 
-    trek.status = new_status
     if new_status == 'Completed':
-        for booking in trek.bookings:
-            if booking.status == 'Booked':
-                booking.status = 'Completed'
+        complete_trek(trek)
+        trek.status = new_status
 
     db.session.commit()
     return jsonify({'message': f'Trek status changed to {new_status}'}), 200

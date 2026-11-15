@@ -294,7 +294,7 @@ const AdminTreks = {
         });
         message.value = res.message;
       } catch (e) { error.value = e.message; }
-      await load();   // refresh so the dropdown always shows the real value
+      await load();
     };
 
     onMounted(() => { load(); loadStaff(); });
@@ -522,13 +522,15 @@ const AdminUsers = {
 const AdminBookings = {
   template: `
     <div>
-      <div class="d-flex align-items-center gap-2 mb-3">
-        <label class="form-label mb-0" for="statusFilter">Show</label>
-        <select id="statusFilter" class="form-select" style="max-width: 200px" v-model="status" @change="load">
+      <form class="d-flex flex-wrap gap-2 mb-3" @submit.prevent="load">
+        <input class="form-control" style="max-width: 320px" v-model.trim="q"
+               placeholder="Search by trekker, trek or booking ID">
+        <select class="form-select" style="max-width: 200px" v-model="status" @change="load">
           <option value="">All bookings</option>
           <option v-for="s in statuses" :key="s" :value="s">{{ s }}</option>
         </select>
-      </div>
+        <button class="btn btn-secondary">Search</button>
+      </form>
 
       <div v-if="error" class="alert alert-danger">{{ error }}</div>
 
@@ -537,13 +539,13 @@ const AdminBookings = {
           <table class="table table-hover align-middle mb-0">
             <thead>
               <tr>
-                <th>ID</th><th>Trekker</th><th>Trek</th><th>Booked on</th>
-                <th>Booking</th><th>Payment</th><th>Trek status</th>
+                <th>ID</th><th>Trekker</th><th>Trek</th><th>Booked on</th><th>Booking</th>
+                <th>Payment</th><th>Trek status</th><th>Completed on</th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="!bookings.length">
-                <td colspan="7" class="text-center text-muted py-4">No bookings found.</td>
+                <td colspan="8" class="text-center text-muted py-4">No bookings found.</td>
               </tr>
               <tr v-for="b in bookings" :key="b.booking_id">
                 <td>{{ b.booking_id }}</td>
@@ -553,6 +555,7 @@ const AdminBookings = {
                 <td><status-badge :status="b.status"></status-badge></td>
                 <td>{{ b.payment_status }}</td>
                 <td><status-badge :status="b.trek_status"></status-badge></td>
+                <td>{{ b.completed_on || '-' }}</td>
               </tr>
             </tbody>
           </table>
@@ -561,16 +564,18 @@ const AdminBookings = {
     </div>`,
   setup() {
     const bookings = ref([]);
+    const q = ref('');
     const status = ref('');
     const error = ref('');
 
     const load = async () => {
       try {
-        bookings.value = await apiFetch('/admin/bookings?status=' + encodeURIComponent(status.value));
+        bookings.value = await apiFetch('/admin/bookings?q=' + encodeURIComponent(q.value)
+                                        + '&status=' + encodeURIComponent(status.value));
       } catch (e) { error.value = e.message; }
     };
 
     onMounted(load);
-    return { bookings, status, error, statuses: BOOKING_STATUSES, load };
+    return { bookings, q, status, error, statuses: BOOKING_STATUSES, load };
   },
 };

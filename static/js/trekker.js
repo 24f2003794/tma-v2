@@ -153,17 +153,18 @@ const TrekkerBookings = {
   template: `
     <div>
       <div v-if="error" class="alert alert-danger">{{ error }}</div>
+      <div v-if="message" class="alert alert-success">{{ message }}</div>
 
       <h2 class="h5">Booked treks</h2>
       <div class="card shadow-sm mb-4">
         <div class="table-responsive">
           <table class="table table-hover align-middle mb-0">
             <thead>
-              <tr><th>Trek</th><th>Dates</th><th>Booked on</th><th>Booking</th><th>Trek status</th><th>Payment</th></tr>
+              <tr><th>Trek</th><th>Dates</th><th>Booked on</th><th>Booking</th><th>Trek status</th><th>Payment</th><th></th></tr>
             </thead>
             <tbody>
               <tr v-if="!current.length">
-                <td colspan="6" class="text-center text-muted py-4">You have no booked treks.</td>
+                <td colspan="7" class="text-center text-muted py-4">You have no booked treks.</td>
               </tr>
               <tr v-for="b in current" :key="b.booking_id">
                 <td>{{ b.trek_name }}<div class="small text-muted">{{ b.location }}</div></td>
@@ -172,6 +173,9 @@ const TrekkerBookings = {
                 <td><status-badge :status="b.status"></status-badge></td>
                 <td><status-badge :status="b.trek_status"></status-badge></td>
                 <td>{{ b.payment_status }}</td>
+                <td class="text-end">
+                  <button v-if="b.can_cancel" class="btn btn-sm btn-outline-danger" @click="cancel(b)">Cancel</button>
+                </td>
               </tr>
             </tbody>
           </table>
@@ -183,17 +187,18 @@ const TrekkerBookings = {
         <div class="table-responsive">
           <table class="table table-hover align-middle mb-0">
             <thead>
-              <tr><th>Trek</th><th>Dates</th><th>Booked on</th><th>Booking</th><th>Payment</th></tr>
+              <tr><th>Trek</th><th>Dates</th><th>Booked on</th><th>Booking</th><th>Completed on</th><th>Payment</th></tr>
             </thead>
             <tbody>
               <tr v-if="!history.length">
-                <td colspan="5" class="text-center text-muted py-4">No completed or cancelled treks yet.</td>
+                <td colspan="6" class="text-center text-muted py-4">No completed or cancelled treks yet.</td>
               </tr>
               <tr v-for="b in history" :key="b.booking_id">
                 <td>{{ b.trek_name }}<div class="small text-muted">{{ b.location }}</div></td>
                 <td class="text-nowrap">{{ b.start_date }} to {{ b.end_date }}</td>
                 <td>{{ b.booking_date }}</td>
                 <td><status-badge :status="b.status"></status-badge></td>
+                <td>{{ (b.status === 'Completed' && b.completed_on) || '-' }}</td>
                 <td>{{ b.payment_status }}</td>
               </tr>
             </tbody>
@@ -204,14 +209,28 @@ const TrekkerBookings = {
   setup() {
     const bookings = Vue.ref([]);
     const error = Vue.ref('');
+    const message = Vue.ref('');
     const current = Vue.computed(() => bookings.value.filter(b => b.status === 'Booked'));
     const history = Vue.computed(() => bookings.value.filter(b => b.status !== 'Booked'));
 
-    Vue.onMounted(async () => {
+    const load = async () => {
       try { bookings.value = await apiFetch('/trekker/bookings'); }
       catch (e) { error.value = e.message; }
-    });
-    return { error, current, history };
+    };
+
+    const cancel = async (b) => {
+      if (!confirm('Cancel your booking for ' + b.trek_name + '?')) return;
+      error.value = '';
+      message.value = '';
+      try {
+        const res = await apiFetch('/trekker/bookings/' + b.booking_id + '/cancel', { method: 'PUT' });
+        message.value = res.message;
+      } catch (e) { error.value = e.message; }
+      await load();
+    };
+
+    Vue.onMounted(load);
+    return { error, message, current, history, cancel };
   },
 };
 

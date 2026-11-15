@@ -16,7 +16,7 @@ class User(db.Model):
     email = db.Column(db.String(120), unique=True, nullable=False)
     password = db.Column(db.String(255), nullable=False)
     role = db.Column(db.String(20), nullable=False)  # Admin / Trek Staff / Trekker
-    is_active = db.Column(db.Boolean, default=True, nullable=False)  # True = active, False = blacklisted/deactivated
+    is_active = db.Column(db.Boolean, default=True, nullable=False)  # False = blacklisted/deactivated
     created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
 
     bookings = db.relationship('Booking', backref='user', lazy=True)
@@ -56,6 +56,7 @@ class Trek(db.Model):
     status = db.Column(db.String(20), nullable=False, default='Pending')  # Pending/Approved/Open/Closed/Completed
     start_date = db.Column(db.DateTime, nullable=False)
     end_date = db.Column(db.DateTime, nullable=False)
+    completed_on = db.Column(db.DateTime, nullable=True)
 
     bookings = db.relationship('Booking', backref='trek', lazy=True)
 

@@ -8,6 +8,7 @@ from auth_utils import roles_required
 from models import (ROLE_ADMIN, ROLE_STAFF, ROLE_TREKKER,
                     Booking, StaffProfile, Trek, User, db)
 from routes import clean, get_json_data, validate_new_account
+from trek_utils import complete_trek
 
 admin_api = Blueprint('admin_api', __name__, url_prefix='/api/admin')
 
@@ -154,8 +155,16 @@ def update_trek(trek_id):
     if error:
         return jsonify({'message': error}), 400
 
+    new_status = values.pop('status')
+    if trek.status == 'Completed' and new_status != 'Completed':
+        return jsonify({'message': 'A completed trek cannot be reopened'}), 400
+
     for field, value in values.items():
         setattr(trek, field, value)
+    if new_status == 'Completed' and trek.status != 'Completed':
+        complete_trek(trek)
+    else:
+        trek.status = new_status
     db.session.commit()
     return jsonify({'message': 'Trek updated', 'trek': trek_to_dict(trek)}), 200
 
@@ -298,10 +307,16 @@ def toggle_user(user_id):
 @admin_api.route('/bookings', methods=['GET'])
 @roles_required(ROLE_ADMIN)
 def list_bookings():
+    q = clean(request.args.get('q'))
     status = clean(request.args.get('status'))
-    query = Booking.query
+
+    query = (Booking.query
+             .join(User, Booking.user_id == User.user_id)
+             .join(Trek, Booking.trek_id == Trek.trek_id))
     if status in BOOKING_STATUSES:
-        query = query.filter_by(status=status)
+        query = query.filter(Booking.status == status)
+    if q:
+        query = query.filter(search_filter(q, Booking.booking_id, User.username, Trek.name))
     bookings = query.order_by(Booking.booking_date.desc()).all()
 
     return jsonify([{
@@ -313,4 +328,5 @@ def list_bookings():
         'status': b.status,
         'payment_status': b.payment_status,
         'trek_status': b.trek.status,
+        'completed_on': b.trek.completed_on.strftime('%Y-%m-%d') if b.trek.completed_on else None,
     } for b in bookings]), 200

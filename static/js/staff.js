@@ -1,3 +1,5 @@
+// Trek staff pages: Home, Trek Details
+
 const STATUS_ACTION_LABELS = {
   Open: 'Open bookings',
   Closed: 'Close bookings',
@@ -81,6 +83,7 @@ const StaffTrekDetail = {
         <p class="text-muted mb-1">
           {{ trek.location }} &middot; {{ trek.difficulty }} &middot;
           {{ trek.start_date }} to {{ trek.end_date }} ({{ trek.duration_days }} days)
+          <span v-if="trek.completed_on">&middot; Completed on {{ trek.completed_on }}</span>
         </p>
         <p v-if="trek.description">{{ trek.description }}</p>
 
@@ -108,7 +111,7 @@ const StaffTrekDetail = {
           </div>
         </div>
 
-        <h2 class="h5 mt-4">Registered trekkers ({{ trek.participants.length }})</h2>
+        <h2 class="h5 mt-4">Participant records ({{ trek.registered_count }} registered)</h2>
         <div class="card shadow-sm">
           <div class="table-responsive">
             <table class="table table-hover align-middle mb-0">
@@ -117,7 +120,7 @@ const StaffTrekDetail = {
               </thead>
               <tbody>
                 <tr v-if="!trek.participants.length">
-                  <td colspan="6" class="text-center text-muted py-4">No trekkers have registered yet.</td>
+                  <td colspan="6" class="text-center text-muted py-4">No bookings yet.</td>
                 </tr>
                 <tr v-for="p in trek.participants" :key="p.booking_id">
                   <td>{{ p.username }}</td>
