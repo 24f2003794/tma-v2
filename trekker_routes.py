@@ -1,13 +1,19 @@
-from flask import Blueprint, g, jsonify, request
+import os
+
+from celery.result import AsyncResult
+from flask import Blueprint, g, jsonify, request, send_file
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from auth_utils import roles_required
+from celery_app import redis_is_running
 from models import ROLE_TREKKER, Booking, Trek, User, db
 from routes import EMAIL_RE, clean, get_json_data
+from tasks import EXPORT_FOLDER, export_booking_history
 
 trekker_api = Blueprint('trekker_api', __name__, url_prefix='/api/trekker')
 
 DURATION_RANGES = {'short': (1, 3), 'medium': (4, 7), 'long': (8, 999)}
+
 
 @trekker_api.route('/dashboard', methods=['GET'])
 @roles_required(ROLE_TREKKER)
@@ -18,6 +24,7 @@ def dashboard():
         'booked_treks': Booking.query.filter_by(user_id=user_id, status='Booked').count(),
         'completed_treks': Booking.query.filter_by(user_id=user_id, status='Completed').count(),
     }), 200
+
 
 @trekker_api.route('/treks', methods=['GET'])
 @roles_required(ROLE_TREKKER)
@@ -57,6 +64,7 @@ def list_treks():
         'booked': t.trek_id in booked_ids,
     } for t in treks]), 200
 
+
 @trekker_api.route('/treks/<int:trek_id>/book', methods=['POST'])
 @roles_required(ROLE_TREKKER)
 def book_trek(trek_id):
@@ -72,6 +80,7 @@ def book_trek(trek_id):
                                    Booking.status != 'Cancelled').first()
     if already:
         return jsonify({'message': 'You have already booked this trek'}), 400
+
     slot_taken = Trek.query.filter(Trek.trek_id == trek_id, Trek.available_slots > 0).update(
         {'available_slots': Trek.available_slots - 1}, synchronize_session=False)
     if not slot_taken:
@@ -120,6 +129,44 @@ def cancel_booking(booking_id):
     booking.trek.available_slots += 1
     db.session.commit()
     return jsonify({'message': 'Booking cancelled'}), 200
+
+
+@trekker_api.route('/export', methods=['POST'])
+@roles_required(ROLE_TREKKER)
+def start_export():
+    if not redis_is_running():
+        return jsonify({'message': 'Could not start the export. Is Redis running?'}), 503
+    task = export_booking_history.delay(g.current_user.user_id)
+    return jsonify({'task_id': task.id,
+                    'message': 'Your export has started. You will also get an email when it is ready.'}), 202
+
+
+@trekker_api.route('/export/<task_id>', methods=['GET'])
+@roles_required(ROLE_TREKKER)
+def export_status(task_id):
+    if not redis_is_running():
+        return jsonify({'message': 'Redis is not running'}), 503
+    result = AsyncResult(task_id)
+    if result.state == 'FAILURE':
+        return jsonify({'status': 'failed'}), 200
+    if result.state == 'SUCCESS':
+        if result.result.get('user_id') != g.current_user.user_id:
+            return jsonify({'message': 'Export not found'}), 404
+        return jsonify({'status': 'done'}), 200
+    return jsonify({'status': 'pending'}), 200
+
+
+@trekker_api.route('/export/<task_id>/download', methods=['GET'])
+@roles_required(ROLE_TREKKER)
+def download_export(task_id):
+    if not redis_is_running():
+        return jsonify({'message': 'Redis is not running'}), 503
+    result = AsyncResult(task_id)
+    if result.state != 'SUCCESS' or result.result.get('user_id') != g.current_user.user_id:
+        return jsonify({'message': 'Export not found'}), 404
+    path = os.path.join(EXPORT_FOLDER, f'{task_id}.csv')
+    return send_file(path, as_attachment=True, download_name='trekking_history.csv')
+
 
 @trekker_api.route('/profile', methods=['PUT'])
 @roles_required(ROLE_TREKKER)

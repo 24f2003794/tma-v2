@@ -155,6 +155,13 @@ const TrekkerBookings = {
       <div v-if="error" class="alert alert-danger">{{ error }}</div>
       <div v-if="message" class="alert alert-success">{{ message }}</div>
 
+      <div class="d-flex justify-content-end gap-2 mb-3">
+        <button v-if="exportReady" class="btn btn-success" @click="downloadExport">Download CSV</button>
+        <button class="btn btn-outline-secondary" :disabled="exporting" @click="startExport">
+          {{ exporting ? 'Preparing export…' : 'Export CSV' }}
+        </button>
+      </div>
+
       <h2 class="h5">Booked treks</h2>
       <div class="card shadow-sm mb-4">
         <div class="table-responsive">
@@ -229,8 +236,63 @@ const TrekkerBookings = {
       await load();
     };
 
+    const exporting = Vue.ref(false);
+    const exportReady = Vue.ref(false);
+    const exportTaskId = Vue.ref('');
+    let leftPage = false;
+
+    const checkExport = async () => {
+      try {
+        const res = await apiFetch('/trekker/export/' + exportTaskId.value);
+        if (res.status === 'pending') {
+          if (!leftPage) setTimeout(checkExport, 2000);
+          return;
+        }
+        exporting.value = false;
+        if (res.status === 'done') {
+          exportReady.value = true;
+          message.value = 'Your export is ready to download.';
+        } else {
+          error.value = 'The export failed. Please try again.';
+        }
+      } catch (e) {
+        exporting.value = false;
+        error.value = e.message;
+      }
+    };
+
+    const startExport = async () => {
+      error.value = '';
+      message.value = '';
+      exportReady.value = false;
+      try {
+        const res = await apiFetch('/trekker/export', { method: 'POST' });
+        exportTaskId.value = res.task_id;
+        exporting.value = true;
+        message.value = res.message;
+        checkExport();
+      } catch (e) { error.value = e.message; }
+    };
+
+    const downloadExport = async () => {
+      try {
+        const res = await fetch('/api/trekker/export/' + exportTaskId.value + '/download', {
+          headers: { Authorization: 'Bearer ' + auth.token },
+        });
+        if (!res.ok) throw new Error('Download failed');
+        const url = URL.createObjectURL(await res.blob());
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'trekking_history.csv';
+        link.click();
+        URL.revokeObjectURL(url);
+      } catch (e) { error.value = e.message; }
+    };
+
     Vue.onMounted(load);
-    return { error, message, current, history, cancel };
+    Vue.onUnmounted(() => { leftPage = true; });
+    return { error, message, current, history, cancel, exporting, exportReady,
+             startExport, downloadExport };
   },
 };
 

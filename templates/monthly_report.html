@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+<body style="font-family: Arial, sans-serif; color: #1f2f2a; max-width: 640px; margin: 0 auto; padding: 24px;">
+  <h1 style="color: #2f5d50; margin-bottom: 4px;">Trekking activity report</h1>
+  <p style="margin-top: 0;">{{ month }}</p>
+
+  <table style="width: 100%; border-collapse: collapse; margin: 20px 0;">
+    <tr>
+      <td style="width: 50%; padding: 16px; border: 1px solid #cfd8d4;">
+        <div style="font-size: 32px; font-weight: bold;">{{ treks_conducted }}</div>
+        <div>Treks conducted</div>
+      </td>
+      <td style="width: 50%; padding: 16px; border: 1px solid #cfd8d4;">
+        <div style="font-size: 32px; font-weight: bold;">{{ participants }}</div>
+        <div>Participants</div>
+      </td>
+    </tr>
+  </table>
+
+  <h2 style="color: #2f5d50;">Popular treks</h2>
+  {% if popular %}
+  <table style="width: 100%; border-collapse: collapse;">
+    <tr style="background: #e3ece8;">
+      <th style="text-align: left; padding: 8px; border: 1px solid #cfd8d4;">Trek</th>
+      <th style="text-align: left; padding: 8px; border: 1px solid #cfd8d4;">Location</th>
+      <th style="text-align: right; padding: 8px; border: 1px solid #cfd8d4;">Participants</th>
+    </tr>
+    {% for trek in popular %}
+    <tr>
+      <td style="padding: 8px; border: 1px solid #cfd8d4;">{{ trek.name }}</td>
+      <td style="padding: 8px; border: 1px solid #cfd8d4;">{{ trek.location }}</td>
+      <td style="padding: 8px; border: 1px solid #cfd8d4; text-align: right;">{{ trek.participants }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p>No treks were completed this month.</p>
+  {% endif %}
+</body>
+</html>

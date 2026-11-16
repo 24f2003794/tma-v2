@@ -4,9 +4,11 @@ from datetime import timedelta
 from flask import Flask, jsonify, render_template
 from flask_cors import CORS
 from flask_jwt_extended import JWTManager
+from sqlalchemy import inspect, text
 from werkzeug.security import generate_password_hash
 
 from admin_routes import admin_api
+from celery_app import make_celery
 from models import ROLE_ADMIN, User, db
 from routes import api
 from staff_routes import staff_api
@@ -21,11 +23,13 @@ app.config['JWT_SECRET_KEY'] = os.environ.get('JWT_SECRET_KEY', 'change-me-in-pr
 app.config['JWT_ACCESS_TOKEN_EXPIRES'] = timedelta(hours=8)
 
 db.init_app(app)
+celery = make_celery(app)
 jwt = JWTManager(app)
 app.register_blueprint(api)
 app.register_blueprint(admin_api)
 app.register_blueprint(staff_api)
 app.register_blueprint(trekker_api)
+
 
 @jwt.unauthorized_loader
 def missing_token(reason):
@@ -40,6 +44,7 @@ def invalid_token(reason):
 @jwt.expired_token_loader
 def expired_token(jwt_header, jwt_payload):
     return jsonify({'message': 'Session expired. Please log in again.'}), 401
+
 
 @app.route('/')
 def index():
