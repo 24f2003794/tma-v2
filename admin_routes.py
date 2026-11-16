@@ -5,6 +5,7 @@ from sqlalchemy import func, or_
 from werkzeug.security import generate_password_hash
 
 from auth_utils import roles_required
+from cache_utils import DASHBOARD_SECONDS, TREK_LIST_SECONDS, cache_get, cache_set, clear_cache
 from models import (ROLE_ADMIN, ROLE_STAFF, ROLE_TREKKER,
                     Booking, StaffProfile, Trek, User, db)
 from routes import clean, get_json_data, validate_new_account
@@ -15,6 +16,7 @@ admin_api = Blueprint('admin_api', __name__, url_prefix='/api/admin')
 DIFFICULTIES = ['Easy', 'Moderate', 'Hard']
 TREK_STATUSES = ['Pending', 'Approved', 'Open', 'Closed', 'Ongoing', 'Completed']
 BOOKING_STATUSES = ['Booked', 'Cancelled', 'Completed']
+
 
 def search_filter(q, id_column, *name_columns):
     conditions = [col.ilike(f'%{q}%') for col in name_columns]
@@ -95,9 +97,14 @@ def read_trek_data(data):
         'duration_days': (end - start).days + 1,
     }
 
+
 @admin_api.route('/dashboard', methods=['GET'])
 @roles_required(ROLE_ADMIN)
 def dashboard():
+    cached = cache_get('admin-dashboard')
+    if cached is not None:
+        return jsonify(cached), 200
+
     treks_by_status = {s: Trek.query.filter_by(status=s).count() for s in TREK_STATUSES}
     bookings_by_status = {s: Booking.query.filter_by(status=s).count() for s in BOOKING_STATUSES}
 
@@ -110,7 +117,7 @@ def dashboard():
             .limit(5)
             .all())
 
-    return jsonify({
+    data = {
         'total_treks': Trek.query.count(),
         'total_users': User.query.filter_by(role=ROLE_TREKKER).count(),
         'total_staff': StaffProfile.query.count(),
@@ -118,17 +125,27 @@ def dashboard():
         'treks_by_status': treks_by_status,
         'bookings_by_status': bookings_by_status,
         'popular_treks': [{'name': name, 'bookings': count} for name, count in rows],
-    }), 200
+    }
+    cache_set('admin-dashboard', data, DASHBOARD_SECONDS)
+    return jsonify(data), 200
+
 
 @admin_api.route('/treks', methods=['GET'])
 @roles_required(ROLE_ADMIN)
 def list_treks():
     q = clean(request.args.get('q'))
+    cache_key = f'admin-treks:{q.lower()}'
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return jsonify(cached), 200
+
     query = Trek.query
     if q:
         query = query.filter(search_filter(q, Trek.trek_id, Trek.name))
     treks = query.order_by(Trek.trek_id.desc()).all()
-    return jsonify([trek_to_dict(t) for t in treks]), 200
+    data = [trek_to_dict(t) for t in treks]
+    cache_set(cache_key, data, TREK_LIST_SECONDS)
+    return jsonify(data), 200
 
 
 @admin_api.route('/treks', methods=['POST'])
@@ -141,6 +158,7 @@ def create_trek():
     trek = Trek(**values)
     db.session.add(trek)
     db.session.commit()
+    clear_cache()
     return jsonify({'message': 'Trek created', 'trek': trek_to_dict(trek)}), 201
 
 
@@ -166,6 +184,7 @@ def update_trek(trek_id):
     else:
         trek.status = new_status
     db.session.commit()
+    clear_cache()
     return jsonify({'message': 'Trek updated', 'trek': trek_to_dict(trek)}), 200
 
 
@@ -181,6 +200,7 @@ def delete_trek(trek_id):
 
     db.session.delete(trek)
     db.session.commit()
+    clear_cache()
     return jsonify({'message': 'Trek deleted'}), 200
 
 
@@ -208,7 +228,9 @@ def assign_staff(trek_id):
         message = f'{staff.first_name} {staff.last_name} assigned to {trek.name}'
 
     db.session.commit()
+    clear_cache()
     return jsonify({'message': message}), 200
+
 
 @admin_api.route('/staff', methods=['GET'])
 @roles_required(ROLE_ADMIN)
@@ -251,6 +273,7 @@ def create_staff():
         contact_details=clean(data.get('contact_details')) or None,
     ))
     db.session.commit()
+    clear_cache()
     return jsonify({'message': 'Trek staff created'}), 201
 
 
@@ -271,7 +294,9 @@ def update_staff(staff_id):
     staff.last_name = last_name
     staff.contact_details = clean(data.get('contact_details')) or None
     db.session.commit()
+    clear_cache()
     return jsonify({'message': 'Staff details updated'}), 200
+
 
 @admin_api.route('/users', methods=['GET'])
 @roles_required(ROLE_ADMIN)
@@ -290,6 +315,7 @@ def list_users():
         result.append(item)
     return jsonify(result), 200
 
+
 @admin_api.route('/users/<int:user_id>/toggle', methods=['PUT'])
 @roles_required(ROLE_ADMIN)
 def toggle_user(user_id):
@@ -303,6 +329,7 @@ def toggle_user(user_id):
     db.session.commit()
     action = 'reactivated' if user.is_active else 'blacklisted'
     return jsonify({'message': f'{user.username} has been {action}'}), 200
+
 
 @admin_api.route('/bookings', methods=['GET'])
 @roles_required(ROLE_ADMIN)

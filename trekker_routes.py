@@ -5,6 +5,7 @@ from flask import Blueprint, g, jsonify, request, send_file
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from auth_utils import roles_required
+from cache_utils import TREK_LIST_SECONDS, cache_get, cache_set, clear_cache
 from celery_app import redis_is_running
 from models import ROLE_TREKKER, Booking, Trek, User, db
 from routes import EMAIL_RE, clean, get_json_data
@@ -34,35 +35,42 @@ def list_treks():
     difficulty = clean(request.args.get('difficulty'))
     duration = clean(request.args.get('duration'))
 
-    query = Trek.query.filter(Trek.status.in_(['Approved', 'Open']))
-    if q:
-        query = query.filter(Trek.name.ilike(f'%{q}%'))
-    if location:
-        query = query.filter(Trek.location.ilike(f'%{location}%'))
-    if difficulty:
-        query = query.filter(Trek.difficulty == difficulty)
-    if duration in DURATION_RANGES:
-        low, high = DURATION_RANGES[duration]
-        query = query.filter(Trek.duration_days.between(low, high))
-    treks = query.order_by(Trek.start_date).all()
+    cache_key = f'trekker-treks:{q.lower()}|{location.lower()}|{difficulty}|{duration}'
+    treks = cache_get(cache_key)
+
+    if treks is None:
+        query = Trek.query.filter(Trek.status.in_(['Approved', 'Open']))
+        if q:
+            query = query.filter(Trek.name.ilike(f'%{q}%'))
+        if location:
+            query = query.filter(Trek.location.ilike(f'%{location}%'))
+        if difficulty:
+            query = query.filter(Trek.difficulty == difficulty)
+        if duration in DURATION_RANGES:
+            low, high = DURATION_RANGES[duration]
+            query = query.filter(Trek.duration_days.between(low, high))
+
+        treks = [{
+            'trek_id': t.trek_id,
+            'name': t.name,
+            'location': t.location,
+            'description': t.description,
+            'difficulty': t.difficulty,
+            'duration_days': t.duration_days,
+            'available_slots': t.available_slots,
+            'status': t.status,
+            'start_date': t.start_date.strftime('%Y-%m-%d'),
+            'end_date': t.end_date.strftime('%Y-%m-%d'),
+        } for t in query.order_by(Trek.start_date).all()]
+        cache_set(cache_key, treks, TREK_LIST_SECONDS)
 
     my_bookings = Booking.query.filter(Booking.user_id == g.current_user.user_id,
                                        Booking.status != 'Cancelled').all()
     booked_ids = {b.trek_id for b in my_bookings}
+    for t in treks:
+        t['booked'] = t['trek_id'] in booked_ids
 
-    return jsonify([{
-        'trek_id': t.trek_id,
-        'name': t.name,
-        'location': t.location,
-        'description': t.description,
-        'difficulty': t.difficulty,
-        'duration_days': t.duration_days,
-        'available_slots': t.available_slots,
-        'status': t.status,
-        'start_date': t.start_date.strftime('%Y-%m-%d'),
-        'end_date': t.end_date.strftime('%Y-%m-%d'),
-        'booked': t.trek_id in booked_ids,
-    } for t in treks]), 200
+    return jsonify(treks), 200
 
 
 @trekker_api.route('/treks/<int:trek_id>/book', methods=['POST'])
@@ -88,6 +96,7 @@ def book_trek(trek_id):
 
     db.session.add(Booking(user_id=g.current_user.user_id, trek_id=trek_id))
     db.session.commit()
+    clear_cache()
     return jsonify({'message': f'You have booked {trek.name}'}), 201
 
 
@@ -128,6 +137,7 @@ def cancel_booking(booking_id):
     booking.status = 'Cancelled'
     booking.trek.available_slots += 1
     db.session.commit()
+    clear_cache()
     return jsonify({'message': 'Booking cancelled'}), 200
 
 

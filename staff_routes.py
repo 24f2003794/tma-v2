@@ -1,6 +1,7 @@
 from flask import Blueprint, g, jsonify
 
 from auth_utils import roles_required
+from cache_utils import clear_cache
 from models import ROLE_STAFF, Booking, Trek, db
 from routes import get_json_data
 from trek_utils import complete_trek
@@ -13,6 +14,7 @@ ALLOWED_CHANGES = {
     'Closed': ['Open', 'Ongoing'],
     'Ongoing': ['Completed'],
 }
+
 
 def get_assigned_trek(trek_id):
     trek = db.session.get(Trek, trek_id)
@@ -46,6 +48,7 @@ def trek_to_dict(t):
         'next_statuses': ALLOWED_CHANGES.get(t.status, []),
     }
 
+
 @staff_api.route('/dashboard', methods=['GET'])
 @roles_required(ROLE_STAFF)
 def dashboard():
@@ -59,6 +62,7 @@ def dashboard():
         'total_registered': sum(t['registered_count'] for t in trek_list),
         'treks': trek_list,
     }), 200
+
 
 @staff_api.route('/treks/<int:trek_id>', methods=['GET'])
 @roles_required(ROLE_STAFF)
@@ -97,6 +101,7 @@ def update_slots(trek_id):
 
     trek.available_slots = slots
     db.session.commit()
+    clear_cache()
     return jsonify({'message': 'Available slots updated'}), 200
 
 
@@ -115,10 +120,13 @@ def update_status(trek_id):
 
     if new_status == 'Completed':
         complete_trek(trek)
+    else:
         trek.status = new_status
 
     db.session.commit()
+    clear_cache()
     return jsonify({'message': f'Trek status changed to {new_status}'}), 200
+
 
 @staff_api.route('/treks/<int:trek_id>/participants/<int:booking_id>/remove', methods=['PUT'])
 @roles_required(ROLE_STAFF)
@@ -136,4 +144,5 @@ def remove_participant(trek_id, booking_id):
     booking.status = 'Cancelled'
     trek.available_slots += 1
     db.session.commit()
+    clear_cache()
     return jsonify({'message': f'{booking.user.username} was removed from the trek'}), 200

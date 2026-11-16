@@ -5,11 +5,13 @@ from flask_jwt_extended import create_access_token
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from auth_utils import roles_required
+from cache_utils import clear_cache
 from models import ROLE_ADMIN, ROLE_STAFF, ROLE_TREKKER, User, db
 
 api = Blueprint('api', __name__, url_prefix='/api')
 
 EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+
 
 def get_json_data():
     return request.get_json(silent=True) or {}
@@ -36,6 +38,7 @@ def validate_new_account(data):
         return 'Username already taken', None
     return None, {'username': username, 'email': email, 'password': password}
 
+
 @api.route('/register', methods=['POST'])
 def register():
     error, values = validate_new_account(get_json_data())
@@ -50,6 +53,7 @@ def register():
     )
     db.session.add(user)
     db.session.commit()
+    clear_cache()
     return jsonify({'message': 'Registration successful. Please log in.'}), 201
 
 
