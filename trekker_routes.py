@@ -9,7 +9,7 @@ from cache_utils import TREK_LIST_SECONDS, cache_get, cache_set, clear_cache
 from celery_app import redis_is_running
 from models import ROLE_TREKKER, Booking, Trek, User, db
 from routes import EMAIL_RE, clean, get_json_data
-from tasks import EXPORT_FOLDER, export_booking_history
+from tasks import EXPORT_FOLDER, export_booking_history, notify_booking
 
 trekker_api = Blueprint('trekker_api', __name__, url_prefix='/api/trekker')
 
@@ -94,10 +94,12 @@ def book_trek(trek_id):
     if not slot_taken:
         return jsonify({'message': 'Sorry, this trek is full'}), 400
 
-    db.session.add(Booking(user_id=g.current_user.user_id, trek_id=trek_id))
+    booking = Booking(user_id=g.current_user.user_id, trek_id=trek_id)
+    db.session.add(booking)
     db.session.commit()
     clear_cache()
-    return jsonify({'message': f'You have booked {trek.name}'}), 201
+    notify_booking(booking.booking_id, 'confirmed')
+    return jsonify({'message': f'Booking confirmed: {trek.name}'}), 201
 
 
 @trekker_api.route('/bookings', methods=['GET'])
@@ -138,7 +140,8 @@ def cancel_booking(booking_id):
     booking.trek.available_slots += 1
     db.session.commit()
     clear_cache()
-    return jsonify({'message': 'Booking cancelled'}), 200
+    notify_booking(booking.booking_id, 'cancelled')
+    return jsonify({'message': f'Booking cancelled: {booking.trek.name}'}), 200
 
 
 @trekker_api.route('/export', methods=['POST'])
@@ -187,9 +190,9 @@ def update_profile():
     email = clean(data.get('email')).lower()
     new_password = data.get('new_password') or ''
 
-    if len(username) < 3:
-        return jsonify({'message': 'Username must be at least 3 characters'}), 400
-    if not EMAIL_RE.match(email):
+    if len(username) < 3 or len(username) > 80:
+        return jsonify({'message': 'Username must be between 3 and 80 characters'}), 400
+    if not EMAIL_RE.match(email) or len(email) > 120:
         return jsonify({'message': 'Enter a valid email address'}), 400
     if User.query.filter(User.email == email, User.user_id != user.user_id).first():
         return jsonify({'message': 'Email already registered'}), 400

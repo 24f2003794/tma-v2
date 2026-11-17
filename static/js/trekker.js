@@ -1,5 +1,3 @@
-// TrekkerLayout -> Home, Bookings, Profile
-
 const DIFFICULTY_COLORS = { Easy: 'text-bg-success', Moderate: 'text-bg-warning', Hard: 'text-bg-danger' };
 
 const TrekkerLayout = {
@@ -78,7 +76,6 @@ const TrekkerHome = {
       </form>
 
       <div v-if="error" class="alert alert-danger">{{ error }}</div>
-      <div v-if="message" class="alert alert-success">{{ message }}</div>
       <p v-if="!treks.length" class="text-muted">No treks match your search.</p>
 
       <div class="row g-3">
@@ -111,7 +108,6 @@ const TrekkerHome = {
     const treks = Vue.ref([]);
     const stats = Vue.ref(null);
     const error = Vue.ref('');
-    const message = Vue.ref('');
     const filters = Vue.reactive({ q: '', location: '', difficulty: '', duration: '' });
 
     const loadTreks = async () => {
@@ -134,18 +130,16 @@ const TrekkerHome = {
     };
 
     const book = async (t) => {
-      error.value = '';
-      message.value = '';
       try {
         const res = await apiFetch('/trekker/treks/' + t.trek_id + '/book', { method: 'POST' });
-        message.value = res.message;
-      } catch (e) { error.value = e.message; }
+        notify(res.message);
+      } catch (e) { notify(e.message, 'danger'); }
       await loadTreks();
       await loadStats();
     };
 
     Vue.onMounted(() => { loadTreks(); loadStats(); });
-    return { treks, stats, error, message, filters, colors: DIFFICULTY_COLORS, loadTreks, reset, book };
+    return { treks, stats, error, filters, colors: DIFFICULTY_COLORS, loadTreks, reset, book };
   },
 };
 
@@ -227,12 +221,10 @@ const TrekkerBookings = {
 
     const cancel = async (b) => {
       if (!confirm('Cancel your booking for ' + b.trek_name + '?')) return;
-      error.value = '';
-      message.value = '';
       try {
         const res = await apiFetch('/trekker/bookings/' + b.booking_id + '/cancel', { method: 'PUT' });
-        message.value = res.message;
-      } catch (e) { error.value = e.message; }
+        notify(res.message);
+      } catch (e) { notify(e.message, 'danger'); }
       await load();
     };
 
@@ -303,24 +295,24 @@ const TrekkerProfile = {
         <h2 class="h5 mb-3">My profile</h2>
         <div v-if="error" class="alert alert-danger py-2">{{ error }}</div>
         <div v-if="message" class="alert alert-success py-2">{{ message }}</div>
-        <form @submit.prevent="save">
+        <form novalidate @submit.prevent="save">
           <div class="mb-3">
-            <label class="form-label" for="p-username">Username</label>
-            <input id="p-username" class="form-control" v-model.trim="form.username" required minlength="3" maxlength="80">
+            <form-field id="p-username" label="Username" v-model="form.username"
+                        :error="errors.username" maxlength="80"></form-field>
           </div>
           <div class="mb-3">
-            <label class="form-label" for="p-email">Email</label>
-            <input id="p-email" type="email" class="form-control" v-model.trim="form.email" required>
+            <form-field id="p-email" label="Email" type="email" v-model="form.email"
+                        :error="errors.email"></form-field>
           </div>
           <hr>
           <p class="small text-muted">Leave these blank to keep your current password.</p>
           <div class="mb-3">
-            <label class="form-label" for="p-current">Current password</label>
-            <input id="p-current" type="password" class="form-control" v-model="form.current_password" autocomplete="current-password">
+            <form-field id="p-current" label="Current password" type="password" v-model="form.current_password"
+                        :error="errors.current_password" autocomplete="current-password"></form-field>
           </div>
           <div class="mb-3">
-            <label class="form-label" for="p-new">New password</label>
-            <input id="p-new" type="password" class="form-control" v-model="form.new_password" minlength="6" autocomplete="new-password">
+            <form-field id="p-new" label="New password" type="password" v-model="form.new_password"
+                        :error="errors.new_password" autocomplete="new-password"></form-field>
           </div>
           <button class="btn btn-primary">Save changes</button>
         </form>
@@ -328,6 +320,7 @@ const TrekkerProfile = {
     </div>`,
   setup() {
     const form = Vue.reactive({ username: '', email: '', current_password: '', new_password: '' });
+    const errors = Vue.ref({});
     const error = Vue.ref('');
     const message = Vue.ref('');
 
@@ -342,6 +335,8 @@ const TrekkerProfile = {
     const save = async () => {
       error.value = '';
       message.value = '';
+      errors.value = validateProfile(form);
+      if (hasErrors(errors.value)) return;
       try {
         const res = await apiFetch('/trekker/profile', { method: 'PUT', body: form });
         auth.setSession(auth.token, res.user);
@@ -350,6 +345,6 @@ const TrekkerProfile = {
         message.value = res.message;
       } catch (e) { error.value = e.message; }
     };
-    return { form, error, message, save };
+    return { form, errors, error, message, save };
   },
 };

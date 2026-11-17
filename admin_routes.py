@@ -65,6 +65,8 @@ def read_trek_data(data):
 
     if not name or not location:
         return 'Trek name and location are required', None
+    if len(name) > 80 or len(location) > 120:
+        return 'Trek name can have at most 80 characters and location at most 120', None
     if difficulty not in DIFFICULTIES:
         return 'Difficulty must be Easy, Moderate or Hard', None
     if status not in TREK_STATUSES:
@@ -256,6 +258,8 @@ def create_staff():
     last_name = clean(data.get('last_name'))
     if not first_name or not last_name:
         return jsonify({'message': 'First name and last name are required'}), 400
+    if len(first_name) > 80 or len(last_name) > 80 or len(clean(data.get('contact_details'))) > 120:
+        return jsonify({'message': 'Names can have at most 80 characters and contact details at most 120'}), 400
 
     user = User(
         username=values['username'],
@@ -289,6 +293,8 @@ def update_staff(staff_id):
     last_name = clean(data.get('last_name'))
     if not first_name or not last_name:
         return jsonify({'message': 'First name and last name are required'}), 400
+    if len(first_name) > 80 or len(last_name) > 80 or len(clean(data.get('contact_details'))) > 120:
+        return jsonify({'message': 'Names can have at most 80 characters and contact details at most 120'}), 400
 
     staff.first_name = first_name
     staff.last_name = last_name

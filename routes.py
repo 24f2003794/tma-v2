@@ -26,9 +26,9 @@ def validate_new_account(data):
     email = clean(data.get('email')).lower()
     password = data.get('password') or ''
 
-    if len(username) < 3:
-        return 'Username must be at least 3 characters', None
-    if not EMAIL_RE.match(email):
+    if len(username) < 3 or len(username) > 80:
+        return 'Username must be between 3 and 80 characters', None
+    if not EMAIL_RE.match(email) or len(email) > 120:
         return 'Enter a valid email address', None
     if len(password) < 6:
         return 'Password must be at least 6 characters', None

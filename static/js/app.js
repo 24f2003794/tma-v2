@@ -50,8 +50,10 @@ router.beforeEach((to) => {
 
 const app = Vue.createApp({
   components: { AppNavbar },
-  template: `<app-navbar></app-navbar><router-view></router-view>`,
+  template: `<app-navbar></app-navbar><router-view></router-view><toast-container></toast-container>`,
 });
 app.component('status-badge', StatusBadge);
+app.component('form-field', FormField);
+app.component('toast-container', ToastContainer);
 app.use(router);
 app.mount('#app');

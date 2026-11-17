@@ -4,7 +4,6 @@ from datetime import timedelta
 from flask import Flask, jsonify, render_template
 from flask_cors import CORS
 from flask_jwt_extended import JWTManager
-from sqlalchemy import inspect, text
 from werkzeug.security import generate_password_hash
 
 from admin_routes import admin_api
@@ -51,6 +50,11 @@ def index():
     return render_template('index.html')
 
 
+@app.route('/service-worker.js')
+def service_worker():
+    return app.send_static_file('service-worker.js')
+
+
 def setup_database():
     with app.app_context():
         db.create_all()
@@ -66,6 +70,7 @@ def setup_database():
             print('Database created and Admin user initialized.')
         else:
             print('Database ready; Admin already exists.')
+
 
 if __name__ == '__main__':
     setup_database()

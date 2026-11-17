@@ -4,6 +4,7 @@ from auth_utils import roles_required
 from cache_utils import clear_cache
 from models import ROLE_STAFF, Booking, Trek, db
 from routes import get_json_data
+from tasks import notify_booking
 from trek_utils import complete_trek
 
 staff_api = Blueprint('staff_api', __name__, url_prefix='/api/staff')
@@ -145,4 +146,5 @@ def remove_participant(trek_id, booking_id):
     trek.available_slots += 1
     db.session.commit()
     clear_cache()
+    notify_booking(booking.booking_id, 'removed')
     return jsonify({'message': f'{booking.user.username} was removed from the trek'}), 200

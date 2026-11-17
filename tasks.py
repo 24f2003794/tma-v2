@@ -5,6 +5,7 @@ from datetime import date, datetime, time, timedelta
 from celery import shared_task
 from flask import render_template
 
+from celery_app import redis_is_running
 from mail_utils import send_email
 from models import ROLE_ADMIN, Booking, Trek, User, db
 
@@ -112,3 +113,35 @@ def export_booking_history(self, user_id):
                f'Hi {user.username},\n\nYour trekking history export is attached.\n',
                attachment=('trekking_history.csv', content))
     return {'user_id': user_id}
+
+
+@shared_task(name='tasks.send_booking_notification')
+def send_booking_notification(booking_id, event):
+    booking = db.session.get(Booking, booking_id)
+    user = booking.user
+    trek = booking.trek
+    dates = f'{trek.start_date.strftime("%d %b %Y")} to {trek.end_date.strftime("%d %b %Y")}'
+
+    messages = {
+        'confirmed': (
+            f'Booking confirmed: {trek.name}',
+            f'Your booking for {trek.name} ({trek.location}) is confirmed.\n'
+            f'Dates: {dates}\n\nWe will remind you before the trek starts.',
+        ),
+        'cancelled': (
+            f'Booking cancelled: {trek.name}',
+            f'Your booking for {trek.name} ({trek.location}) has been cancelled.',
+        ),
+        'removed': (
+            f'Booking cancelled: {trek.name}',
+            f'Your booking for {trek.name} ({trek.location}) was cancelled by the trek staff. '
+            'Please contact them if you have any questions.',
+        ),
+    }
+    subject, text = messages[event]
+    return send_email(user.email, subject, f'Hi {user.username},\n\n{text}\n')
+
+
+def notify_booking(booking_id, event):
+    if redis_is_running():
+        send_booking_notification.delay(booking_id, event)

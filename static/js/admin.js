@@ -1,5 +1,3 @@
-// AdminLayout - Home, Treks, Staff, Users, Bookings
-
 const { ref, computed, onMounted } = Vue;
 
 const DIFFICULTIES = ['Easy', 'Moderate', 'Hard'];
@@ -138,42 +136,42 @@ const AdminTreks = {
       <div v-if="showForm" class="card shadow-sm mb-4">
         <div class="card-body">
           <h2 class="h5 mb-3">{{ editingId ? 'Edit trek' : 'Add trek' }}</h2>
-          <form class="row g-3" @submit.prevent="save">
+          <form class="row g-3" novalidate @submit.prevent="save">
             <div class="col-md-6">
-              <label class="form-label">Trek name</label>
-              <input class="form-control" v-model.trim="form.name" required maxlength="80">
+              <form-field id="trek-name" label="Trek name" v-model="form.name"
+                          :error="errors.name" maxlength="80"></form-field>
             </div>
             <div class="col-md-6">
-              <label class="form-label">Location</label>
-              <input class="form-control" v-model.trim="form.location" required maxlength="120">
+              <form-field id="trek-location" label="Location" v-model="form.location"
+                          :error="errors.location" maxlength="120"></form-field>
             </div>
             <div class="col-md-4">
-              <label class="form-label">Difficulty</label>
-              <select class="form-select" v-model="form.difficulty">
+              <label class="form-label" for="trek-difficulty">Difficulty</label>
+              <select id="trek-difficulty" class="form-select" v-model="form.difficulty">
                 <option v-for="d in difficulties" :key="d">{{ d }}</option>
               </select>
             </div>
             <div class="col-md-4">
-              <label class="form-label">Available slots</label>
-              <input type="number" min="0" class="form-control" v-model.number="form.available_slots" required>
+              <form-field id="trek-slots" label="Available slots" type="number" min="0"
+                          v-model="form.available_slots" :error="errors.available_slots"></form-field>
             </div>
             <div class="col-md-4">
-              <label class="form-label">Status</label>
-              <select class="form-select" v-model="form.status">
+              <label class="form-label" for="trek-status">Status</label>
+              <select id="trek-status" class="form-select" v-model="form.status">
                 <option v-for="s in statuses" :key="s">{{ s }}</option>
               </select>
             </div>
             <div class="col-md-6">
-              <label class="form-label">Start date</label>
-              <input type="date" class="form-control" v-model="form.start_date" required>
+              <form-field id="trek-start" label="Start date" type="date" v-model="form.start_date"
+                          :error="errors.start_date"></form-field>
             </div>
             <div class="col-md-6">
-              <label class="form-label">End date</label>
-              <input type="date" class="form-control" v-model="form.end_date" :min="form.start_date" required>
+              <form-field id="trek-end" label="End date" type="date" v-model="form.end_date"
+                          :error="errors.end_date"></form-field>
             </div>
             <div class="col-12">
-              <label class="form-label">Description</label>
-              <textarea class="form-control" rows="2" v-model="form.description"></textarea>
+              <label class="form-label" for="trek-description">Description</label>
+              <textarea id="trek-description" class="form-control" rows="2" v-model="form.description"></textarea>
             </div>
             <div class="col-12 d-flex gap-2">
               <button class="btn btn-primary">Save trek</button>
@@ -231,6 +229,7 @@ const AdminTreks = {
     const showForm = ref(false);
     const editingId = ref(null);
     const form = ref(emptyTrek());
+    const errors = ref({});
 
     const load = async () => {
       try {
@@ -248,11 +247,13 @@ const AdminTreks = {
     const openAdd = () => {
       editingId.value = null;
       form.value = emptyTrek();
+      errors.value = {};
       showForm.value = true;
     };
 
     const openEdit = (t) => {
       editingId.value = t.trek_id;
+      errors.value = {};
       form.value = {
         name: t.name, location: t.location, description: t.description || '',
         difficulty: t.difficulty, available_slots: t.available_slots, status: t.status,
@@ -264,6 +265,8 @@ const AdminTreks = {
     const save = async () => {
       error.value = '';
       message.value = '';
+      errors.value = validateTrek(form.value);
+      if (hasErrors(errors.value)) return;
       try {
         const url = editingId.value ? '/admin/treks/' + editingId.value : '/admin/treks';
         const res = await apiFetch(url, { method: editingId.value ? 'PUT' : 'POST', body: form.value });
@@ -299,7 +302,7 @@ const AdminTreks = {
 
     onMounted(() => { load(); loadStaff(); });
     return {
-      treks, staffList, q, error, message, showForm, editingId, form,
+      treks, staffList, q, error, message, showForm, editingId, form, errors,
       difficulties: DIFFICULTIES, statuses: TREK_STATUSES,
       load, openAdd, openEdit, save, remove, assign,
     };
@@ -327,32 +330,32 @@ const AdminStaff = {
       <div v-if="showForm" class="card shadow-sm mb-4">
         <div class="card-body">
           <h2 class="h5 mb-3">{{ editingId ? 'Edit staff details' : 'Add trek staff' }}</h2>
-          <form class="row g-3" @submit.prevent="save">
+          <form class="row g-3" novalidate @submit.prevent="save">
             <template v-if="!editingId">
               <div class="col-md-4">
-                <label class="form-label">Username</label>
-                <input class="form-control" v-model.trim="form.username" required minlength="3" maxlength="80">
+                <form-field id="staff-username" label="Username" v-model="form.username"
+                            :error="errors.username" maxlength="80"></form-field>
               </div>
               <div class="col-md-4">
-                <label class="form-label">Email</label>
-                <input type="email" class="form-control" v-model.trim="form.email" required>
+                <form-field id="staff-email" label="Email" type="email" v-model="form.email"
+                            :error="errors.email"></form-field>
               </div>
               <div class="col-md-4">
-                <label class="form-label">Password</label>
-                <input type="password" class="form-control" v-model="form.password" required minlength="6">
+                <form-field id="staff-password" label="Password" type="password" v-model="form.password"
+                            :error="errors.password" autocomplete="new-password"></form-field>
               </div>
             </template>
             <div class="col-md-4">
-              <label class="form-label">First name</label>
-              <input class="form-control" v-model.trim="form.first_name" required maxlength="80">
+              <form-field id="staff-first" label="First name" v-model="form.first_name"
+                          :error="errors.first_name" maxlength="80"></form-field>
             </div>
             <div class="col-md-4">
-              <label class="form-label">Last name</label>
-              <input class="form-control" v-model.trim="form.last_name" required maxlength="80">
+              <form-field id="staff-last" label="Last name" v-model="form.last_name"
+                          :error="errors.last_name" maxlength="80"></form-field>
             </div>
             <div class="col-md-4">
-              <label class="form-label">Contact details</label>
-              <input class="form-control" v-model.trim="form.contact_details" maxlength="120">
+              <form-field id="staff-contact" label="Contact details" v-model="form.contact_details"
+                          :error="errors.contact_details" maxlength="120"></form-field>
             </div>
             <div class="col-12 d-flex gap-2">
               <button class="btn btn-primary">Save staff</button>
@@ -401,6 +404,7 @@ const AdminStaff = {
     const showForm = ref(false);
     const editingId = ref(null);
     const form = ref(emptyStaff());
+    const errors = ref({});
 
     const load = async () => {
       try {
@@ -411,11 +415,13 @@ const AdminStaff = {
     const openAdd = () => {
       editingId.value = null;
       form.value = emptyStaff();
+      errors.value = {};
       showForm.value = true;
     };
 
     const openEdit = (s) => {
       editingId.value = s.staff_id;
+      errors.value = {};
       form.value = { first_name: s.first_name, last_name: s.last_name, contact_details: s.contact_details || '' };
       showForm.value = true;
     };
@@ -423,6 +429,8 @@ const AdminStaff = {
     const save = async () => {
       error.value = '';
       message.value = '';
+      errors.value = validateStaff(form.value, !editingId.value);
+      if (hasErrors(errors.value)) return;
       try {
         const url = editingId.value ? '/admin/staff/' + editingId.value : '/admin/staff';
         const res = await apiFetch(url, { method: editingId.value ? 'PUT' : 'POST', body: form.value });
@@ -445,7 +453,7 @@ const AdminStaff = {
     };
 
     onMounted(load);
-    return { staff, q, error, message, showForm, editingId, form, load, openAdd, openEdit, save, toggle };
+    return { staff, q, error, message, showForm, editingId, form, errors, load, openAdd, openEdit, save, toggle };
   },
 };
 
