@@ -156,6 +156,27 @@ const TrekkerBookings = {
         </button>
       </div>
 
+      <div v-if="paying" class="card shadow-sm mb-4">
+        <div class="card-body">
+          <h2 class="h5">Pay for {{ paying.trek_name }}</h2>
+          <p class="text-muted small">This is a payment simulation. No real money is charged.</p>
+          <div class="mb-3" style="max-width: 280px">
+            <label class="form-label" for="pay-method">Payment method</label>
+            <select id="pay-method" class="form-select" v-model="payMethod" :disabled="processing">
+              <option>UPI</option>
+              <option>Card</option>
+              <option>Net banking</option>
+            </select>
+          </div>
+          <div class="d-flex gap-2">
+            <button class="btn btn-primary" :disabled="processing" @click="confirmPay">
+              {{ processing ? 'Processing…' : 'Pay ₹' + paying.fee }}
+            </button>
+            <button class="btn btn-outline-secondary" :disabled="processing" @click="paying = null">Cancel</button>
+          </div>
+        </div>
+      </div>
+
       <h2 class="h5">Booked treks</h2>
       <div class="card shadow-sm mb-4">
         <div class="table-responsive">
@@ -173,8 +194,10 @@ const TrekkerBookings = {
                 <td>{{ b.booking_date }}</td>
                 <td><status-badge :status="b.status"></status-badge></td>
                 <td><status-badge :status="b.trek_status"></status-badge></td>
-                <td>{{ b.payment_status }}</td>
-                <td class="text-end">
+                <td><status-badge :status="b.payment_status"></status-badge></td>
+                <td class="text-end text-nowrap">
+                  <button v-if="b.payment_status === 'Unpaid'" class="btn btn-sm btn-primary me-1"
+                          @click="startPay(b)">Pay now</button>
                   <button v-if="b.can_cancel" class="btn btn-sm btn-outline-danger" @click="cancel(b)">Cancel</button>
                 </td>
               </tr>
@@ -200,7 +223,7 @@ const TrekkerBookings = {
                 <td>{{ b.booking_date }}</td>
                 <td><status-badge :status="b.status"></status-badge></td>
                 <td>{{ (b.status === 'Completed' && b.completed_on) || '-' }}</td>
-                <td>{{ b.payment_status }}</td>
+                <td><status-badge :status="b.payment_status"></status-badge></td>
               </tr>
             </tbody>
           </table>
@@ -281,10 +304,34 @@ const TrekkerBookings = {
       } catch (e) { error.value = e.message; }
     };
 
+    const paying = Vue.ref(null);
+    const payMethod = Vue.ref('UPI');
+    const processing = Vue.ref(false);
+
+    const startPay = (b) => {
+      paying.value = b;
+      payMethod.value = 'UPI';
+    };
+
+    const confirmPay = async () => {
+      processing.value = true;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      try {
+        const res = await apiFetch('/trekker/bookings/' + paying.value.booking_id + '/pay', {
+          method: 'PUT',
+          body: { method: payMethod.value },
+        });
+        notify(res.message);
+        paying.value = null;
+      } catch (e) { notify(e.message, 'danger'); }
+      processing.value = false;
+      await load();
+    };
+
     Vue.onMounted(load);
     Vue.onUnmounted(() => { leftPage = true; });
     return { error, message, current, history, cancel, exporting, exportReady,
-             startExport, downloadExport };
+             startExport, downloadExport, paying, payMethod, processing, startPay, confirmPay };
   },
 };
 

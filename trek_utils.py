@@ -1,5 +1,7 @@
 from datetime import datetime
 
+BOOKING_FEE = 500
+
 
 def complete_trek(trek):
     trek.status = 'Completed'

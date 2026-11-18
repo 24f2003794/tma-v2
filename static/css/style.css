@@ -51,3 +51,7 @@ body {
   .toast-container { left: 0; }
   .toast-container .toast { width: 100%; max-width: none; }
 }
+
+.chart-box { position: relative; height: 260px; }
+.progress { --bs-progress-bar-bg: #2f5d50; }
+.landing-hero { background: linear-gradient(135deg, #1f2f2a, #2f5d50); }

@@ -1,5 +1,3 @@
-// Trek staff pages: Home, Trek Details
-
 const STATUS_ACTION_LABELS = {
   Open: 'Open bookings',
   Closed: 'Close bookings',
@@ -127,7 +125,7 @@ const StaffTrekDetail = {
                   <td>{{ p.email }}</td>
                   <td>{{ p.booking_date }}</td>
                   <td><status-badge :status="p.status"></status-badge></td>
-                  <td>{{ p.payment_status }}</td>
+                  <td><status-badge :status="p.payment_status"></status-badge></td>
                   <td class="text-end">
                     <button v-if="canRemove && p.status === 'Booked'" class="btn btn-sm btn-outline-danger"
                             @click="removeParticipant(p)">Remove</button>

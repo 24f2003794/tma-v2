@@ -9,6 +9,7 @@ from werkzeug.security import generate_password_hash
 from admin_routes import admin_api
 from celery_app import make_celery
 from models import ROLE_ADMIN, User, db
+from public_routes import public_api
 from routes import api
 from staff_routes import staff_api
 from trekker_routes import trekker_api
@@ -28,6 +29,7 @@ app.register_blueprint(api)
 app.register_blueprint(admin_api)
 app.register_blueprint(staff_api)
 app.register_blueprint(trekker_api)
+app.register_blueprint(public_api)
 
 
 @jwt.unauthorized_loader

@@ -1,5 +1,5 @@
 const routes = [
-  { path: '/', redirect: () => (auth.user ? ROLE_HOME[auth.user.role] : '/login') },
+  { path: '/', component: LandingPage, meta: { guestOnly: true } },
 
   { path: '/login', component: LoginPage, meta: { guestOnly: true } },
   { path: '/register', component: RegisterPage, meta: { guestOnly: true } },
@@ -14,6 +14,7 @@ const routes = [
       { path: 'staff', component: AdminStaff },
       { path: 'users', component: AdminUsers },
       { path: 'bookings', component: AdminBookings },
+      { path: 'analytics', component: AdminAnalytics },
     ],
   },
 
@@ -54,6 +55,7 @@ const app = Vue.createApp({
 });
 app.component('status-badge', StatusBadge);
 app.component('form-field', FormField);
+app.component('chart-box', ChartBox);
 app.component('toast-container', ToastContainer);
 app.use(router);
 app.mount('#app');

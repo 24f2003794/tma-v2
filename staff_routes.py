@@ -143,6 +143,8 @@ def remove_participant(trek_id, booking_id):
         return jsonify({'message': 'Participant not found'}), 404
 
     booking.status = 'Cancelled'
+    if booking.payment_status == 'Paid':
+        booking.payment_status = 'Refunded'
     trek.available_slots += 1
     db.session.commit()
     clear_cache()

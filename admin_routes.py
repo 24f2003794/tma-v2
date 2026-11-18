@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 
 from flask import Blueprint, jsonify, request
 from sqlalchemy import func, or_
@@ -9,7 +9,7 @@ from cache_utils import DASHBOARD_SECONDS, TREK_LIST_SECONDS, cache_get, cache_s
 from models import (ROLE_ADMIN, ROLE_STAFF, ROLE_TREKKER,
                     Booking, StaffProfile, Trek, User, db)
 from routes import clean, get_json_data, validate_new_account
-from trek_utils import complete_trek
+from trek_utils import BOOKING_FEE, complete_trek
 
 admin_api = Blueprint('admin_api', __name__, url_prefix='/api/admin')
 
@@ -363,3 +363,67 @@ def list_bookings():
         'trek_status': b.trek.status,
         'completed_on': b.trek.completed_on.strftime('%Y-%m-%d') if b.trek.completed_on else None,
     } for b in bookings]), 200
+
+
+def last_months(count):
+    today = date.today()
+    year, month = today.year, today.month
+    months = []
+    for _ in range(count):
+        months.append((year, month))
+        year, month = (year - 1, 12) if month == 1 else (year, month - 1)
+    return months[::-1]
+
+
+@admin_api.route('/analytics', methods=['GET'])
+@roles_required(ROLE_ADMIN)
+def analytics():
+    cached = cache_get('admin-analytics')
+    if cached is not None:
+        return jsonify(cached), 200
+
+    monthly = []
+    for year, month in last_months(6):
+        start = datetime(year, month, 1)
+        end = datetime(year + 1, 1, 1) if month == 12 else datetime(year, month + 1, 1)
+        monthly.append({
+            'month': start.strftime('%b %Y'),
+            'bookings': Booking.query.filter(Booking.booking_date >= start,
+                                             Booking.booking_date < end).count(),
+            'treks_completed': Trek.query.filter(Trek.status == 'Completed',
+                                                 Trek.completed_on >= start,
+                                                 Trek.completed_on < end).count(),
+            'participants': (Booking.query
+                             .join(Trek, Booking.trek_id == Trek.trek_id)
+                             .filter(Booking.status == 'Completed',
+                                     Trek.completed_on >= start,
+                                     Trek.completed_on < end)
+                             .count()),
+        })
+
+    rows = []
+    for trek in Trek.query.all():
+        registered = sum(1 for b in trek.bookings if b.status != 'Cancelled')
+        capacity = registered + trek.available_slots
+        rows.append({
+            'name': trek.name,
+            'status': trek.status,
+            'registered': registered,
+            'completed': sum(1 for b in trek.bookings if b.status == 'Completed'),
+            'cancelled': sum(1 for b in trek.bookings if b.status == 'Cancelled'),
+            'slots_left': trek.available_slots,
+            'filled': round(100 * registered / capacity) if capacity else 0,
+        })
+    rows.sort(key=lambda row: row['registered'], reverse=True)
+
+    paid_bookings = Booking.query.filter_by(payment_status='Paid').count()
+    data = {
+        'monthly': monthly,
+        'participation': rows[:10],
+        'popular_treks': [{'name': r['name'], 'bookings': r['registered']} for r in rows[:5] if r['registered'] > 0],
+        'bookings_by_status': {s: Booking.query.filter_by(status=s).count() for s in BOOKING_STATUSES},
+        'paid_bookings': paid_bookings,
+        'revenue': paid_bookings * BOOKING_FEE,
+    }
+    cache_set('admin-analytics', data, DASHBOARD_SECONDS)
+    return jsonify(data), 200

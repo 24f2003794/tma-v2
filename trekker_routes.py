@@ -10,10 +10,12 @@ from celery_app import redis_is_running
 from models import ROLE_TREKKER, Booking, Trek, User, db
 from routes import EMAIL_RE, clean, get_json_data
 from tasks import EXPORT_FOLDER, export_booking_history, notify_booking
+from trek_utils import BOOKING_FEE
 
 trekker_api = Blueprint('trekker_api', __name__, url_prefix='/api/trekker')
 
 DURATION_RANGES = {'short': (1, 3), 'medium': (4, 7), 'long': (8, 999)}
+PAYMENT_METHODS = ['UPI', 'Card', 'Net banking']
 
 
 @trekker_api.route('/dashboard', methods=['GET'])
@@ -119,6 +121,7 @@ def my_bookings():
         'booking_date': b.booking_date.strftime('%Y-%m-%d'),
         'status': b.status,
         'payment_status': b.payment_status,
+        'fee': BOOKING_FEE,
         'trek_status': b.trek.status,
         'completed_on': b.trek.completed_on.strftime('%Y-%m-%d') if b.trek.completed_on else None,
         'can_cancel': b.status == 'Booked' and b.trek.status not in ('Ongoing', 'Completed'),
@@ -137,11 +140,32 @@ def cancel_booking(booking_id):
         return jsonify({'message': 'You cannot cancel once the trek has started'}), 400
 
     booking.status = 'Cancelled'
+    if booking.payment_status == 'Paid':
+        booking.payment_status = 'Refunded'
     booking.trek.available_slots += 1
     db.session.commit()
     clear_cache()
     notify_booking(booking.booking_id, 'cancelled')
     return jsonify({'message': f'Booking cancelled: {booking.trek.name}'}), 200
+
+
+@trekker_api.route('/bookings/<int:booking_id>/pay', methods=['PUT'])
+@roles_required(ROLE_TREKKER)
+def pay_booking(booking_id):
+    booking = db.session.get(Booking, booking_id)
+    if not booking or booking.user_id != g.current_user.user_id:
+        return jsonify({'message': 'Booking not found'}), 404
+    if booking.status != 'Booked':
+        return jsonify({'message': 'Only booked treks can be paid for'}), 400
+    if booking.payment_status == 'Paid':
+        return jsonify({'message': 'This booking is already paid'}), 400
+    if get_json_data().get('method') not in PAYMENT_METHODS:
+        return jsonify({'message': 'Choose a payment method'}), 400
+
+    booking.payment_status = 'Paid'
+    db.session.commit()
+    clear_cache()
+    return jsonify({'message': f'Payment of ₹{BOOKING_FEE} received for {booking.trek.name}'}), 200
 
 
 @trekker_api.route('/export', methods=['POST'])

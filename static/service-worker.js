@@ -9,6 +9,7 @@ const SHELL = [
   '/static/js/admin.js',
   '/static/js/staff.js',
   '/static/js/trekker.js',
+  '/static/js/analytics.js',
   '/static/js/pwa.js',
   '/static/js/app.js',
   '/static/icons/icon-192.png',

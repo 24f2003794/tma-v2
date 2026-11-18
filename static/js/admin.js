@@ -12,6 +12,7 @@ const StatusBadge = {
         Pending: 'bg-secondary', Approved: 'bg-info text-dark', Open: 'bg-success',
         Closed: 'bg-warning text-dark', Ongoing: 'bg-primary', Completed: 'bg-dark',
         Booked: 'bg-success', Cancelled: 'bg-danger',
+        Paid: 'bg-success', Unpaid: 'bg-secondary', Refunded: 'bg-info text-dark',
       },
     };
   },
@@ -27,6 +28,7 @@ const AdminLayout = {
         { to: '/admin/staff', label: 'Staff' },
         { to: '/admin/users', label: 'Users' },
         { to: '/admin/bookings', label: 'Bookings' },
+        { to: '/admin/analytics', label: 'Analytics' },
       ],
     };
   },
@@ -561,7 +563,7 @@ const AdminBookings = {
                 <td>{{ b.trek_name }}<div class="small text-muted">{{ b.location }}</div></td>
                 <td>{{ b.booking_date }}</td>
                 <td><status-badge :status="b.status"></status-badge></td>
-                <td>{{ b.payment_status }}</td>
+                <td><status-badge :status="b.payment_status"></status-badge></td>
                 <td><status-badge :status="b.trek_status"></status-badge></td>
                 <td>{{ b.completed_on || '-' }}</td>
               </tr>
