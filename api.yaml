@@ -1,0 +1,2192 @@
+openapi: 3.0.3
+info:
+  title: Trek Management App (TMA) API
+  version: 1.0.0
+  description: |
+    REST API for the Trek Management App, a Flask application with three roles:
+    **Admin**, **Trek Staff** and **Trekker**.
+
+    ## Authentication
+    Get a JWT with `POST /api/login` and send it on protected endpoints as:
+
+    ```
+    Authorization: Bearer <access_token>
+    ```
+
+    * Tokens are created by Flask-JWT-Extended. The `sub` claim holds the user id
+      as a string, and an extra `role` claim holds the user's role.
+    * Tokens expire after **8 hours** (`JWT_ACCESS_TOKEN_EXPIRES`).
+    * Every protected endpoint uses the `roles_required(...)` decorator in
+      `auth_utils.py`. It verifies the token, loads the user from the database
+      and checks that the user still exists, is active, and has one of the
+      allowed roles. Each operation lists its allowed roles in its description
+      and in the `x-roles` extension.
+
+    ## Authentication and authorization errors
+    | Status | `message` | Cause |
+    |--------|-----------|-------|
+    | 401 | `Login required` | No `Authorization` header or no token found |
+    | 401 | `Invalid token. Please log in again.` | The token is malformed, its signature is invalid, or the header is badly formed |
+    | 401 | `Session expired. Please log in again.` | The token has expired |
+    | 401 | `User no longer exists` | The user in the token is no longer in the database |
+    | 403 | `Your account has been deactivated` | The user has been blacklisted (`is_active = false`) |
+    | 403 | `You do not have permission to access this resource` | The user's role is not allowed on this endpoint |
+
+    ## Request bodies
+    Request bodies are read with `request.get_json(silent=True)`. A missing body
+    or one that is not JSON is treated as an empty object `{}`, so it fails with
+    the endpoint's normal `400` validation message rather than a parsing error.
+    String fields are trimmed of surrounding whitespace before validation.
+
+    ## Dates
+    Dates in requests and responses use the `YYYY-MM-DD` format.
+
+    ## Caching
+    Some read endpoints are cached in Redis: trek lists for 60 seconds, and the
+    admin dashboard and analytics for 120 seconds. Any write that changes treks,
+    staff or bookings clears the cache. If Redis is not running, these
+    endpoints still work without caching.
+  license:
+    name: Proprietary
+servers:
+  - url: http://127.0.0.1:5000
+    description: Local Flask development server (`python app.py`)
+  - url: /
+    description: Same origin as the served frontend
+
+tags:
+  - name: Auth
+    description: Registration, login and the current user's profile
+  - name: Public
+    description: Endpoints that need no authentication
+  - name: Admin
+    description: 'Admin-only management endpoints (role: `Admin`)'
+  - name: Trek Staff
+    description: 'Endpoints for trek staff, limited to treks assigned to them (role: `Trek Staff`)'
+  - name: Trekker
+    description: 'Endpoints for trekkers (role: `Trekker`)'
+  - name: Frontend
+    description: Non-API routes that serve the single-page app shell and the PWA service worker
+
+security:
+  - bearerAuth: []
+
+paths:
+  # ---------------------------------------------------------------------------
+  # Auth (routes.py)
+  # ---------------------------------------------------------------------------
+  /api/register:
+    post:
+      tags: [Auth]
+      operationId: register
+      summary: Register a new trekker account
+      description: |
+        Creates a new user with the role `Trekker`. The email is stored in
+        lowercase. No authentication is needed.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            example:
+              username: alice
+              email: alice@example.com
+              password: secret123
+      responses:
+        '201':
+          description: Account created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Registration successful. Please log in.
+        '400':
+          description: |
+            Validation failed. Possible messages:
+            * `Username must be between 3 and 80 characters`
+            * `Enter a valid email address`
+            * `Password must be at least 6 characters`
+            * `Email already registered`
+            * `Username already taken`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Email already registered
+
+  /api/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      summary: Log in and get a JWT access token
+      description: |
+        Checks the email (case-insensitive) and password, then returns a JWT
+        access token with the user's details. The token's `sub` is the user id
+        and it carries an extra `role` claim. No authentication is needed.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              email: admin@tma.com
+              password: Admin@123
+      responses:
+        '200':
+          description: Login succeeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '401':
+          description: Wrong email or password
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Invalid email or password
+        '403':
+          description: The account has been deactivated (blacklisted)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Your account has been deactivated. Contact the admin.
+
+  /api/me:
+    get:
+      tags: [Auth]
+      operationId: getCurrentUser
+      summary: Get the logged-in user
+      description: 'Returns the authenticated user. **Roles:** `Admin`, `Trek Staff`, `Trekker`.'
+      x-roles: [Admin, Trek Staff, Trekker]
+      responses:
+        '200':
+          description: Current user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  # ---------------------------------------------------------------------------
+  # Public (public_routes.py)
+  # ---------------------------------------------------------------------------
+  /api/public/stats:
+    get:
+      tags: [Public]
+      operationId: getPublicStats
+      summary: Public landing-page statistics
+      description: |
+        Summary statistics for the public landing page. No authentication is
+        needed. Cached for 60 seconds.
+
+        * `total_treks` and `difficulty` count every trek whose status is not `Pending`.
+        * `popular_treks` lists the top 5 treks by number of bookings that are not cancelled.
+        * `upcoming_treks` lists up to 6 `Approved` or `Open` treks that start
+          today or later, ordered by start date.
+      security: []
+      responses:
+        '200':
+          description: Public statistics
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicStats'
+
+  # ---------------------------------------------------------------------------
+  # Admin (admin_routes.py)
+  # ---------------------------------------------------------------------------
+  /api/admin/dashboard:
+    get:
+      tags: [Admin]
+      operationId: getAdminDashboard
+      summary: Admin dashboard summary
+      description: |
+        Overall counts for the admin dashboard. Cached for 120 seconds.
+        **Roles:** `Admin`.
+
+        * `total_users` counts users with the role `Trekker`.
+        * `popular_treks` lists the top 5 treks by number of bookings that are not cancelled.
+      x-roles: [Admin]
+      responses:
+        '200':
+          description: Dashboard data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminDashboard'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/admin/treks:
+    get:
+      tags: [Admin]
+      operationId: adminListTreks
+      summary: List all treks
+      description: |
+        Lists every trek in any status, newest first (by `trek_id`, descending).
+        Cached for 60 seconds per search term. **Roles:** `Admin`.
+      x-roles: [Admin]
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: |
+            Search term. Matches the trek name (case-insensitive substring). If
+            the term is all digits, it also matches the exact `trek_id`.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: List of treks
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AdminTrek'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Admin]
+      operationId: adminCreateTrek
+      summary: Create a trek
+      description: |
+        Creates a new trek. `duration_days` is calculated as
+        `(end_date - start_date) + 1` days. **Roles:** `Admin`.
+      x-roles: [Admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TrekInput'
+            example:
+              name: Hampta Pass
+              location: Himachal Pradesh
+              description: Crossover trek from Kullu to Lahaul
+              difficulty: Moderate
+              available_slots: 20
+              status: Pending
+              start_date: '2026-12-10'
+              end_date: '2026-12-14'
+      responses:
+        '201':
+          description: Trek created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrekSavedResponse'
+              example:
+                message: Trek created
+                trek:
+                  trek_id: 7
+                  name: Hampta Pass
+                  location: Himachal Pradesh
+                  description: Crossover trek from Kullu to Lahaul
+                  difficulty: Moderate
+                  duration_days: 5
+                  available_slots: 20
+                  status: Pending
+                  start_date: '2026-12-10'
+                  end_date: '2026-12-14'
+                  staff_id: null
+                  staff_name: null
+                  booking_count: 0
+        '400':
+          $ref: '#/components/responses/TrekValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/admin/treks/{trek_id}:
+    parameters:
+      - $ref: '#/components/parameters/TrekId'
+    put:
+      tags: [Admin]
+      operationId: adminUpdateTrek
+      summary: Update a trek
+      description: |
+        Replaces the trek's editable fields. The body is validated the same way
+        as on create, so every required field must be sent. **Roles:** `Admin`.
+
+        * If `status` is left out, it defaults to `Pending`.
+        * A trek that is already `Completed` cannot be moved to another status.
+        * Setting the status to `Completed` also sets the trek's `completed_on`
+          to the current time and changes all of its `Booked` bookings to `Completed`.
+      x-roles: [Admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TrekInput'
+      responses:
+        '200':
+          description: Trek updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrekSavedResponse'
+        '400':
+          description: |
+            Validation failed. Possible messages are the same as on create
+            (see `TrekValidationError`), plus:
+            * `A completed trek cannot be reopened`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: A completed trek cannot be reopened
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/TrekNotFound'
+    delete:
+      tags: [Admin]
+      operationId: adminDeleteTrek
+      summary: Delete a trek
+      description: |
+        Deletes a trek. A trek that has any bookings, including cancelled ones,
+        cannot be deleted. **Roles:** `Admin`.
+      x-roles: [Admin]
+      responses:
+        '200':
+          description: Trek deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Trek deleted
+        '400':
+          description: The trek has bookings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: This trek has bookings, so it cannot be deleted. Set its status to Closed or Completed instead.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/TrekNotFound'
+
+  /api/admin/treks/{trek_id}/assign:
+    parameters:
+      - $ref: '#/components/parameters/TrekId'
+    put:
+      tags: [Admin]
+      operationId: adminAssignStaff
+      summary: Assign or unassign trek staff
+      description: |
+        Assigns a staff member to a trek. If `staff_id` is `null`, an empty
+        string or left out, the current staff member is unassigned.
+        Blacklisted staff cannot be assigned. **Roles:** `Admin`.
+      x-roles: [Admin]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssignStaffRequest'
+            examples:
+              assign:
+                summary: Assign staff
+                value:
+                  staff_id: 2
+              unassign:
+                summary: Unassign staff
+                value:
+                  staff_id: null
+      responses:
+        '200':
+          description: |
+            Staff assigned or unassigned. The message is either
+            `Staff unassigned` or `{first_name} {last_name} assigned to {trek name}`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Ravi Kumar assigned to Hampta Pass
+        '400':
+          description: The staff member is blacklisted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: This staff member is blacklisted and cannot be assigned
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: |
+            The trek or the staff member was not found. Possible messages:
+            * `Trek not found`
+            * `Staff member not found` (also returned when `staff_id` is not a valid integer)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Staff member not found
+
+  /api/admin/staff:
+    get:
+      tags: [Admin]
+      operationId: adminListStaff
+      summary: List trek staff
+      description: 'Lists all trek staff, ordered by `staff_id`. **Roles:** `Admin`.'
+      x-roles: [Admin]
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: |
+            Search term. Matches first name, last name or username
+            (case-insensitive substring). If the term is all digits, it also
+            matches the exact `staff_id`.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: List of staff members
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/StaffMember'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Admin]
+      operationId: adminCreateStaff
+      summary: Create a trek staff account
+      description: |
+        Creates a user with the role `Trek Staff` and a staff profile linked to
+        it. The account fields are validated the same way as in
+        `POST /api/register`. **Roles:** `Admin`.
+      x-roles: [Admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateStaffRequest'
+            example:
+              username: ravi
+              email: ravi@example.com
+              password: staff123
+              first_name: Ravi
+              last_name: Kumar
+              contact_details: '+91 98765 43210'
+      responses:
+        '201':
+          description: Staff member created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Trek staff created
+        '400':
+          description: |
+            Validation failed. Possible messages:
+            * `Username must be between 3 and 80 characters`
+            * `Enter a valid email address`
+            * `Password must be at least 6 characters`
+            * `Email already registered`
+            * `Username already taken`
+            * `First name and last name are required`
+            * `Names can have at most 80 characters and contact details at most 120`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: First name and last name are required
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/admin/staff/{staff_id}:
+    parameters:
+      - name: staff_id
+        in: path
+        required: true
+        description: Staff profile id (`staff_profiles.staff_id`)
+        schema:
+          type: integer
+    put:
+      tags: [Admin]
+      operationId: adminUpdateStaff
+      summary: Update a staff member's profile
+      description: |
+        Updates the staff member's first name, last name and contact details.
+        Login details (username, email, password) cannot be changed here.
+        If `contact_details` is left out or empty, it is cleared. **Roles:** `Admin`.
+      x-roles: [Admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateStaffRequest'
+            example:
+              first_name: Ravi
+              last_name: Kumar
+              contact_details: '+91 98765 43210'
+      responses:
+        '200':
+          description: Staff updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Staff details updated
+        '400':
+          description: |
+            Validation failed. Possible messages:
+            * `First name and last name are required`
+            * `Names can have at most 80 characters and contact details at most 120`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Staff member not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Staff member not found
+
+  /api/admin/users:
+    get:
+      tags: [Admin]
+      operationId: adminListUsers
+      summary: List trekkers
+      description: 'Lists all users with the role `Trekker`, ordered by `user_id`. **Roles:** `Admin`.'
+      x-roles: [Admin]
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: |
+            Search term. Matches the username (case-insensitive substring). If
+            the term is all digits, it also matches the exact `user_id`.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: List of trekkers
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AdminUser'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/admin/users/{user_id}/toggle:
+    parameters:
+      - name: user_id
+        in: path
+        required: true
+        description: User id (`users.user_id`)
+        schema:
+          type: integer
+    put:
+      tags: [Admin]
+      operationId: adminToggleUser
+      summary: Blacklist or reactivate a user
+      description: |
+        Flips the user's `is_active` flag. This works for any user except the
+        Admin, so it can also blacklist Trek Staff accounts. A blacklisted user
+        cannot log in or call protected endpoints. No request body is needed.
+        **Roles:** `Admin`.
+      x-roles: [Admin]
+      responses:
+        '200':
+          description: |
+            The user's status was changed. The message is
+            `{username} has been blacklisted` or `{username} has been reactivated`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: alice has been blacklisted
+        '400':
+          description: The target user is the Admin
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: The admin account cannot be blacklisted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: User not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: User not found
+
+  /api/admin/bookings:
+    get:
+      tags: [Admin]
+      operationId: adminListBookings
+      summary: List all bookings
+      description: 'Lists all bookings, newest first (by booking date). **Roles:** `Admin`.'
+      x-roles: [Admin]
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: |
+            Search term. Matches the trekker's username or the trek name
+            (case-insensitive substring). If the term is all digits, it also
+            matches the exact `booking_id`.
+          schema:
+            type: string
+        - name: status
+          in: query
+          required: false
+          description: |
+            Shows only bookings with this status. Any other value is ignored
+            and does not filter the results.
+          schema:
+            $ref: '#/components/schemas/BookingStatus'
+      responses:
+        '200':
+          description: List of bookings
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AdminBooking'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/admin/analytics:
+    get:
+      tags: [Admin]
+      operationId: getAdminAnalytics
+      summary: Reports and analytics
+      description: |
+        Data for the admin reports and charts. Cached for 120 seconds.
+        **Roles:** `Admin`.
+
+        * `monthly` covers the last 6 calendar months, including the current one, oldest first.
+        * `participation` lists the top 10 treks by number of registered (not cancelled) bookings.
+        * `popular_treks` lists the top 5 of those that have at least one registration.
+        * `revenue` is `paid_bookings × 500` (the fixed `BOOKING_FEE`).
+      x-roles: [Admin]
+      responses:
+        '200':
+          description: Analytics data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminAnalytics'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  # ---------------------------------------------------------------------------
+  # Trek Staff (staff_routes.py)
+  # ---------------------------------------------------------------------------
+  /api/staff/dashboard:
+    get:
+      tags: [Trek Staff]
+      operationId: getStaffDashboard
+      summary: Staff dashboard
+      description: |
+        Returns the treks assigned to the logged-in staff member, ordered by
+        start date. `staff_name` falls back to the username if the user has no
+        staff profile. **Roles:** `Trek Staff`.
+      x-roles: [Trek Staff]
+      responses:
+        '200':
+          description: Dashboard data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffDashboard'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/staff/treks/{trek_id}:
+    parameters:
+      - $ref: '#/components/parameters/TrekId'
+    get:
+      tags: [Trek Staff]
+      operationId: getStaffTrekDetail
+      summary: Get details of an assigned trek
+      description: |
+        Returns an assigned trek with all of its bookings (including cancelled
+        ones) as `participants`, ordered by booking date.
+        **Roles:** `Trek Staff`, and the trek must be assigned to the caller.
+      x-roles: [Trek Staff]
+      responses:
+        '200':
+          description: Trek details with participants
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffTrekDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/StaffForbidden'
+        '404':
+          $ref: '#/components/responses/TrekNotFound'
+
+  /api/staff/treks/{trek_id}/slots:
+    parameters:
+      - $ref: '#/components/parameters/TrekId'
+    put:
+      tags: [Trek Staff]
+      operationId: staffUpdateSlots
+      summary: Update available slots
+      description: |
+        Sets the number of available slots on an assigned trek. This is not
+        allowed once the trek is `Completed`.
+        **Roles:** `Trek Staff`, and the trek must be assigned to the caller.
+      x-roles: [Trek Staff]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSlotsRequest'
+            example:
+              available_slots: 15
+      responses:
+        '200':
+          description: Slots updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Available slots updated
+        '400':
+          description: |
+            The request was rejected. Possible messages:
+            * `A completed trek cannot be changed`
+            * `Available slots must be a number`
+            * `Available slots cannot be negative`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/StaffForbidden'
+        '404':
+          $ref: '#/components/responses/TrekNotFound'
+
+  /api/staff/treks/{trek_id}/status:
+    parameters:
+      - $ref: '#/components/parameters/TrekId'
+    put:
+      tags: [Trek Staff]
+      operationId: staffUpdateStatus
+      summary: Change trek status
+      description: |
+        Moves an assigned trek to its next status. Only these changes are allowed:
+
+        | Current status | Allowed new statuses |
+        |----------------|----------------------|
+        | `Approved` | `Open` |
+        | `Open` | `Closed`, `Ongoing` |
+        | `Closed` | `Open`, `Ongoing` |
+        | `Ongoing` | `Completed` |
+
+        A `Pending` or `Completed` trek cannot be changed. Changing the status
+        to `Completed` also sets `completed_on` and changes all `Booked`
+        bookings to `Completed`. The allowed statuses for a trek are listed in
+        its `next_statuses` field.
+        **Roles:** `Trek Staff`, and the trek must be assigned to the caller.
+      x-roles: [Trek Staff]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateStatusRequest'
+            example:
+              status: Open
+      responses:
+        '200':
+          description: Status changed. The message is `Trek status changed to {status}`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Trek status changed to Open
+        '400':
+          description: |
+            The change is not allowed. Possible messages:
+            * `This trek is still waiting for admin approval` (the current status is `Pending`)
+            * `A trek that is {current} cannot be changed to {requested}`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: A trek that is Open cannot be changed to Completed
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/StaffForbidden'
+        '404':
+          $ref: '#/components/responses/TrekNotFound'
+
+  /api/staff/treks/{trek_id}/participants/{booking_id}/remove:
+    parameters:
+      - $ref: '#/components/parameters/TrekId'
+      - $ref: '#/components/parameters/BookingId'
+    put:
+      tags: [Trek Staff]
+      operationId: staffRemoveParticipant
+      summary: Remove a participant from a trek
+      description: |
+        Cancels a `Booked` booking on an assigned trek. A `Paid` payment is
+        changed to `Refunded`, the trek gets one slot back, and the trekker is
+        emailed in the background (only if Redis is running). This is not
+        allowed once the trek is `Ongoing` or `Completed`. No request body is needed.
+        **Roles:** `Trek Staff`, and the trek must be assigned to the caller.
+      x-roles: [Trek Staff]
+      responses:
+        '200':
+          description: Participant removed. The message is `{username} was removed from the trek`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: alice was removed from the trek
+        '400':
+          description: The trek has already started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Participants cannot be removed once the trek has started
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/StaffForbidden'
+        '404':
+          description: |
+            The trek or the booking was not found. Possible messages:
+            * `Trek not found`
+            * `Participant not found` (the booking does not exist, belongs to another trek, or is not `Booked`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Participant not found
+
+  # ---------------------------------------------------------------------------
+  # Trekker (trekker_routes.py)
+  # ---------------------------------------------------------------------------
+  /api/trekker/dashboard:
+    get:
+      tags: [Trekker]
+      operationId: getTrekkerDashboard
+      summary: Trekker dashboard
+      description: |
+        Counts for the trekker dashboard:
+        * `open_treks`: treks with status `Open` that have at least one free slot
+        * `booked_treks`: the caller's bookings with status `Booked`
+        * `completed_treks`: the caller's bookings with status `Completed`
+
+        **Roles:** `Trekker`.
+      x-roles: [Trekker]
+      responses:
+        '200':
+          description: Dashboard counts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrekkerDashboard'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/trekker/treks:
+    get:
+      tags: [Trekker]
+      operationId: trekkerListTreks
+      summary: Browse available treks
+      description: |
+        Lists treks with status `Approved` or `Open`, ordered by start date.
+        The trek list is cached for 60 seconds per combination of filters.
+        Each item's `booked` field shows whether the caller has a booking for
+        that trek that is not cancelled. **Roles:** `Trekker`.
+      x-roles: [Trekker]
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: Matches the trek name (case-insensitive substring).
+          schema:
+            type: string
+        - name: location
+          in: query
+          required: false
+          description: Matches the trek location (case-insensitive substring).
+          schema:
+            type: string
+        - name: difficulty
+          in: query
+          required: false
+          description: Shows only treks with exactly this difficulty.
+          schema:
+            $ref: '#/components/schemas/Difficulty'
+        - name: duration
+          in: query
+          required: false
+          description: |
+            Filters by duration: `short` = 1–3 days, `medium` = 4–7 days,
+            `long` = 8 days or more. Any other value is ignored.
+          schema:
+            type: string
+            enum: [short, medium, long]
+      responses:
+        '200':
+          description: List of treks
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TrekkerTrek'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/trekker/treks/{trek_id}/book:
+    parameters:
+      - $ref: '#/components/parameters/TrekId'
+    post:
+      tags: [Trekker]
+      operationId: trekkerBookTrek
+      summary: Book a trek
+      description: |
+        Books one slot on an `Open` trek. The new booking has status `Booked`
+        and payment status `Unpaid`. A confirmation email is sent in the
+        background (only if Redis is running). No request body is needed.
+        **Roles:** `Trekker`.
+      x-roles: [Trekker]
+      responses:
+        '201':
+          description: 'Booking confirmed. The message is `Booking confirmed: {trek name}`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: 'Booking confirmed: Hampta Pass'
+        '400':
+          description: |
+            The booking was rejected. Possible messages:
+            * `Bookings are not open for this trek`
+            * `You have already booked this trek`
+            * `Sorry, this trek is full`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Sorry, this trek is full
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/TrekNotFound'
+
+  /api/trekker/bookings:
+    get:
+      tags: [Trekker]
+      operationId: trekkerListBookings
+      summary: List my bookings
+      description: |
+        Lists all of the caller's bookings in any status, newest first.
+        **Roles:** `Trekker`.
+      x-roles: [Trekker]
+      responses:
+        '200':
+          description: The caller's bookings
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TrekkerBooking'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/trekker/bookings/{booking_id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/BookingId'
+    put:
+      tags: [Trekker]
+      operationId: trekkerCancelBooking
+      summary: Cancel my booking
+      description: |
+        Cancels one of the caller's `Booked` bookings. A `Paid` payment is
+        changed to `Refunded`, the trek gets one slot back, and a cancellation
+        email is sent in the background (only if Redis is running). This is
+        not allowed once the trek is `Ongoing` or `Completed`. No request body
+        is needed. **Roles:** `Trekker`.
+      x-roles: [Trekker]
+      responses:
+        '200':
+          description: 'Booking cancelled. The message is `Booking cancelled: {trek name}`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: 'Booking cancelled: Hampta Pass'
+        '400':
+          description: |
+            The cancellation was rejected. Possible messages:
+            * `A cancelled booking cannot be cancelled` / `A completed booking cannot be cancelled`
+            * `You cannot cancel once the trek has started`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/BookingNotFound'
+
+  /api/trekker/bookings/{booking_id}/pay:
+    parameters:
+      - $ref: '#/components/parameters/BookingId'
+    put:
+      tags: [Trekker]
+      operationId: trekkerPayBooking
+      summary: Pay for my booking
+      description: |
+        Marks one of the caller's `Booked` bookings as `Paid`. This is a
+        simulated payment of the fixed booking fee of ₹500; no payment gateway
+        is called. **Roles:** `Trekker`.
+      x-roles: [Trekker]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentRequest'
+            example:
+              method: UPI
+      responses:
+        '200':
+          description: Payment recorded. The message is `Payment of ₹500 received for {trek name}`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Payment of ₹500 received for Hampta Pass
+        '400':
+          description: |
+            The payment was rejected. Possible messages:
+            * `Only booked treks can be paid for`
+            * `This booking is already paid`
+            * `Choose a payment method` (`method` is missing or not one of the allowed values)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/BookingNotFound'
+
+  /api/trekker/export:
+    post:
+      tags: [Trekker]
+      operationId: trekkerStartExport
+      summary: Start a booking-history CSV export
+      description: |
+        Starts a background Celery task that writes the caller's booking
+        history to a CSV file and emails it to them. Use the returned `task_id`
+        to check progress and download the file. Needs Redis.
+        No request body is needed. **Roles:** `Trekker`.
+      x-roles: [Trekker]
+      responses:
+        '202':
+          description: Export started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportStartedResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          description: Redis is not running
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Could not start the export. Is Redis running?
+
+  /api/trekker/export/{task_id}:
+    parameters:
+      - $ref: '#/components/parameters/TaskId'
+    get:
+      tags: [Trekker]
+      operationId: trekkerExportStatus
+      summary: Check export status
+      description: |
+        Returns the status of an export task:
+        * `pending`: the task has not finished yet. Unknown task ids also
+          return this, because Celery reports them as pending.
+        * `done`: the task finished and belongs to the caller
+        * `failed`: the task failed
+
+        **Roles:** `Trekker`.
+      x-roles: [Trekker]
+      responses:
+        '200':
+          description: Export status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportStatusResponse'
+              example:
+                status: done
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: The task finished but belongs to another user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Export not found
+        '503':
+          $ref: '#/components/responses/RedisUnavailable'
+
+  /api/trekker/export/{task_id}/download:
+    parameters:
+      - $ref: '#/components/parameters/TaskId'
+    get:
+      tags: [Trekker]
+      operationId: trekkerDownloadExport
+      summary: Download the exported CSV
+      description: |
+        Downloads the finished export as `trekking_history.csv`. The CSV has
+        these columns: `User ID`, `Trek Name`, `Location`, `Booking Status`,
+        `Booking Date`, `Start Date`, `End Date`. **Roles:** `Trekker`.
+      x-roles: [Trekker]
+      responses:
+        '200':
+          description: CSV file attachment
+          headers:
+            Content-Disposition:
+              description: '`attachment; filename=trekking_history.csv`'
+              schema:
+                type: string
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+              example: |
+                User ID,Trek Name,Location,Booking Status,Booking Date,Start Date,End Date
+                3,Hampta Pass,Himachal Pradesh,Booked,2026-11-18,2026-12-10,2026-12-14
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: The task has not finished successfully or belongs to another user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Export not found
+        '503':
+          $ref: '#/components/responses/RedisUnavailable'
+
+  /api/trekker/profile:
+    put:
+      tags: [Trekker]
+      operationId: trekkerUpdateProfile
+      summary: Update my profile
+      description: |
+        Updates the caller's username and email, and optionally the password.
+        Both `username` and `email` must always be sent. To change the
+        password, send `new_password` together with the correct
+        `current_password`. **Roles:** `Trekker`.
+      x-roles: [Trekker]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProfileRequest'
+            example:
+              username: alice
+              email: alice@example.com
+              current_password: secret123
+              new_password: newsecret456
+      responses:
+        '200':
+          description: Profile updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProfileUpdatedResponse'
+        '400':
+          description: |
+            Validation failed. Possible messages:
+            * `Username must be between 3 and 80 characters`
+            * `Enter a valid email address`
+            * `Email already registered`
+            * `Username already taken`
+            * `New password must be at least 6 characters`
+            * `Current password is incorrect`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  # ---------------------------------------------------------------------------
+  # Frontend shell (app.py)
+  # ---------------------------------------------------------------------------
+  /:
+    get:
+      tags: [Frontend]
+      operationId: getIndex
+      summary: Single-page app shell
+      description: Serves `templates/index.html`, the Vue frontend. This route does not return JSON.
+      security: []
+      responses:
+        '200':
+          description: HTML page
+          content:
+            text/html:
+              schema:
+                type: string
+
+  /service-worker.js:
+    get:
+      tags: [Frontend]
+      operationId: getServiceWorker
+      summary: PWA service worker
+      description: Serves `static/service-worker.js` from the site root so the service worker can control the whole app.
+      security: []
+      responses:
+        '200':
+          description: JavaScript file
+          content:
+            application/javascript:
+              schema:
+                type: string
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        JWT access token from `POST /api/login`, sent as
+        `Authorization: Bearer <token>`. It is valid for 8 hours.
+
+  parameters:
+    TrekId:
+      name: trek_id
+      in: path
+      required: true
+      description: Trek id (`treks.trek_id`)
+      schema:
+        type: integer
+    BookingId:
+      name: booking_id
+      in: path
+      required: true
+      description: Booking id (`bookings.booking_id`)
+      schema:
+        type: integer
+    TaskId:
+      name: task_id
+      in: path
+      required: true
+      description: Celery task id returned by `POST /api/trekker/export`
+      schema:
+        type: string
+
+  responses:
+    Unauthorized:
+      description: |
+        Authentication failed. Possible messages:
+        * `Login required`
+        * `Invalid token. Please log in again.`
+        * `Session expired. Please log in again.`
+        * `User no longer exists`
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MessageResponse'
+          example:
+            message: Login required
+    Forbidden:
+      description: |
+        Access denied. Possible messages:
+        * `Your account has been deactivated`
+        * `You do not have permission to access this resource`
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MessageResponse'
+          example:
+            message: You do not have permission to access this resource
+    StaffForbidden:
+      description: |
+        Access denied. Possible messages:
+        * `Your account has been deactivated`
+        * `You do not have permission to access this resource`
+        * `This trek is not assigned to you`
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MessageResponse'
+          example:
+            message: This trek is not assigned to you
+    TrekNotFound:
+      description: Trek not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MessageResponse'
+          example:
+            message: Trek not found
+    BookingNotFound:
+      description: The booking does not exist or does not belong to the caller
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MessageResponse'
+          example:
+            message: Booking not found
+    RedisUnavailable:
+      description: Redis is not running
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MessageResponse'
+          example:
+            message: Redis is not running
+    TrekValidationError:
+      description: |
+        Trek validation failed. Possible messages:
+        * `Trek name and location are required`
+        * `Trek name can have at most 80 characters and location at most 120`
+        * `Difficulty must be Easy, Moderate or Hard`
+        * `Invalid trek status`
+        * `Available slots must be a number`
+        * `Available slots cannot be negative`
+        * `Enter valid start and end dates`
+        * `End date cannot be before start date`
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MessageResponse'
+          example:
+            message: End date cannot be before start date
+
+  schemas:
+    # ---- Enumerations -------------------------------------------------------
+    Role:
+      type: string
+      description: User role (`users.role`)
+      enum: [Admin, Trek Staff, Trekker]
+    Difficulty:
+      type: string
+      enum: [Easy, Moderate, Hard]
+    TrekStatus:
+      type: string
+      description: |
+        Trek lifecycle status. `Pending` treks are hidden from trekkers and from
+        public totals. Only `Open` treks can be booked.
+      enum: [Pending, Approved, Open, Closed, Ongoing, Completed]
+    BookingStatus:
+      type: string
+      enum: [Booked, Cancelled, Completed]
+    PaymentStatus:
+      type: string
+      description: '`Refunded` is set when a `Paid` booking is cancelled or the participant is removed.'
+      enum: [Unpaid, Paid, Refunded]
+    PaymentMethod:
+      type: string
+      enum: [UPI, Card, Net banking]
+
+    # ---- Common -------------------------------------------------------------
+    MessageResponse:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+          description: Message that can be shown to the user
+
+    # ---- Users / Auth -------------------------------------------------------
+    User:
+      type: object
+      description: Output of `User.to_dict()`
+      required: [user_id, username, email, role, is_active]
+      properties:
+        user_id:
+          type: integer
+          example: 3
+        username:
+          type: string
+          maxLength: 80
+          example: alice
+        email:
+          type: string
+          format: email
+          maxLength: 120
+          example: alice@example.com
+        role:
+          $ref: '#/components/schemas/Role'
+        is_active:
+          type: boolean
+          description: '`false` means the user has been blacklisted or deactivated'
+          example: true
+    RegisterRequest:
+      type: object
+      required: [username, email, password]
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 80
+          description: Must be unique. Surrounding whitespace is trimmed.
+        email:
+          type: string
+          format: email
+          maxLength: 120
+          description: Must be unique. Trimmed and stored in lowercase.
+        password:
+          type: string
+          format: password
+          minLength: 6
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          description: Case-insensitive
+        password:
+          type: string
+          format: password
+    LoginResponse:
+      type: object
+      required: [access_token, user]
+      properties:
+        access_token:
+          type: string
+          description: JWT access token. It is valid for 8 hours.
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+        user:
+          $ref: '#/components/schemas/User'
+    UpdateProfileRequest:
+      type: object
+      required: [username, email]
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 80
+          description: Must not be used by another user
+        email:
+          type: string
+          format: email
+          maxLength: 120
+          description: Must not be used by another user. Stored in lowercase.
+        new_password:
+          type: string
+          format: password
+          minLength: 6
+          description: Optional. Leave it out or send an empty string to keep the current password.
+        current_password:
+          type: string
+          format: password
+          description: Required and must be correct when `new_password` is sent
+    ProfileUpdatedResponse:
+      type: object
+      required: [message, user]
+      properties:
+        message:
+          type: string
+          example: Profile updated
+        user:
+          $ref: '#/components/schemas/User'
+
+    # ---- Public -------------------------------------------------------------
+    PopularTrek:
+      type: object
+      required: [name, bookings]
+      properties:
+        name:
+          type: string
+        bookings:
+          type: integer
+          description: Number of bookings that are not cancelled
+    DifficultyCounts:
+      type: object
+      required: [Easy, Moderate, Hard]
+      properties:
+        Easy:
+          type: integer
+        Moderate:
+          type: integer
+        Hard:
+          type: integer
+    UpcomingTrek:
+      type: object
+      required: [name, location, difficulty, duration_days, start_date]
+      properties:
+        name:
+          type: string
+        location:
+          type: string
+        difficulty:
+          $ref: '#/components/schemas/Difficulty'
+        duration_days:
+          type: integer
+        start_date:
+          type: string
+          format: date
+    PublicStats:
+      type: object
+      required: [total_treks, open_treks, completed_treks, total_trekkers,
+                 popular_treks, difficulty, upcoming_treks]
+      properties:
+        total_treks:
+          type: integer
+          description: Treks whose status is not `Pending`
+        open_treks:
+          type: integer
+        completed_treks:
+          type: integer
+        total_trekkers:
+          type: integer
+          description: Users with the role `Trekker`
+        popular_treks:
+          type: array
+          maxItems: 5
+          items:
+            $ref: '#/components/schemas/PopularTrek'
+        difficulty:
+          $ref: '#/components/schemas/DifficultyCounts'
+        upcoming_treks:
+          type: array
+          maxItems: 6
+          items:
+            $ref: '#/components/schemas/UpcomingTrek'
+
+    # ---- Treks --------------------------------------------------------------
+    TrekBase:
+      type: object
+      description: Trek fields that every role's trek views include
+      required: [trek_id, name, location, description, difficulty, duration_days,
+                 available_slots, status, start_date, end_date]
+      properties:
+        trek_id:
+          type: integer
+          example: 7
+        name:
+          type: string
+          maxLength: 80
+          example: Hampta Pass
+        location:
+          type: string
+          maxLength: 120
+          example: Himachal Pradesh
+        description:
+          type: string
+          nullable: true
+        difficulty:
+          $ref: '#/components/schemas/Difficulty'
+        duration_days:
+          type: integer
+          description: Calculated as `(end_date - start_date) + 1` days
+          example: 5
+        available_slots:
+          type: integer
+          minimum: 0
+          example: 20
+        status:
+          $ref: '#/components/schemas/TrekStatus'
+        start_date:
+          type: string
+          format: date
+          example: '2026-12-10'
+        end_date:
+          type: string
+          format: date
+          example: '2026-12-14'
+    AdminTrek:
+      description: Trek as admin endpoints return it
+      allOf:
+        - $ref: '#/components/schemas/TrekBase'
+        - type: object
+          required: [staff_id, staff_name, booking_count]
+          properties:
+            staff_id:
+              type: integer
+              nullable: true
+              description: Assigned staff profile id, or `null` if no one is assigned
+            staff_name:
+              type: string
+              nullable: true
+              description: '`{first_name} {last_name}` of the assigned staff member, or `null`'
+            booking_count:
+              type: integer
+              description: Number of bookings that are not cancelled
+    TrekInput:
+      type: object
+      description: Request body for creating or updating a trek
+      required: [name, location, difficulty, available_slots, start_date, end_date]
+      properties:
+        name:
+          type: string
+          maxLength: 80
+          description: Required. Must not be empty after trimming.
+        location:
+          type: string
+          maxLength: 120
+          description: Required. Must not be empty after trimming.
+        description:
+          type: string
+          nullable: true
+          description: Optional. An empty value is stored as `null`.
+        difficulty:
+          $ref: '#/components/schemas/Difficulty'
+        available_slots:
+          type: integer
+          minimum: 0
+          description: A non-negative integer. A numeric string such as `"20"` is also accepted.
+        status:
+          allOf:
+            - $ref: '#/components/schemas/TrekStatus'
+          default: Pending
+          description: Optional. Defaults to `Pending` if left out or empty.
+        start_date:
+          type: string
+          format: date
+          description: '`YYYY-MM-DD`'
+        end_date:
+          type: string
+          format: date
+          description: '`YYYY-MM-DD`. Must not be before `start_date`.'
+    TrekSavedResponse:
+      type: object
+      required: [message, trek]
+      properties:
+        message:
+          type: string
+          description: '`Trek created` or `Trek updated`'
+        trek:
+          $ref: '#/components/schemas/AdminTrek'
+    AssignStaffRequest:
+      type: object
+      properties:
+        staff_id:
+          type: integer
+          nullable: true
+          description: |
+            Staff profile id to assign. A numeric string is also accepted.
+            Send `null`, an empty string, or leave it out to unassign.
+
+    # ---- Staff (admin view) -------------------------------------------------
+    StaffMember:
+      type: object
+      required: [staff_id, user_id, username, email, first_name, last_name,
+                 contact_details, is_active, assigned_treks]
+      properties:
+        staff_id:
+          type: integer
+        user_id:
+          type: integer
+        username:
+          type: string
+        email:
+          type: string
+          format: email
+        first_name:
+          type: string
+        last_name:
+          type: string
+        contact_details:
+          type: string
+          nullable: true
+        is_active:
+          type: boolean
+          description: Whether the staff member's user account is active
+        assigned_treks:
+          type: array
+          description: Names of the treks assigned to this staff member
+          items:
+            type: string
+    CreateStaffRequest:
+      type: object
+      required: [username, email, password, first_name, last_name]
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 80
+        email:
+          type: string
+          format: email
+          maxLength: 120
+        password:
+          type: string
+          format: password
+          minLength: 6
+        first_name:
+          type: string
+          maxLength: 80
+        last_name:
+          type: string
+          maxLength: 80
+        contact_details:
+          type: string
+          maxLength: 120
+          description: Optional
+    UpdateStaffRequest:
+      type: object
+      required: [first_name, last_name]
+      properties:
+        first_name:
+          type: string
+          maxLength: 80
+        last_name:
+          type: string
+          maxLength: 80
+        contact_details:
+          type: string
+          maxLength: 120
+          description: Optional. If left out or empty, the stored value is cleared.
+
+    # ---- Users (admin view) -------------------------------------------------
+    AdminUser:
+      description: Trekker as `GET /api/admin/users` returns it
+      allOf:
+        - $ref: '#/components/schemas/User'
+        - type: object
+          required: [joined, booking_count]
+          properties:
+            joined:
+              type: string
+              format: date
+              description: Date the account was created
+            booking_count:
+              type: integer
+              description: Total number of bookings in any status
+
+    # ---- Bookings -----------------------------------------------------------
+    AdminBooking:
+      type: object
+      required: [booking_id, username, trek_name, location, booking_date, status,
+                 payment_status, trek_status, completed_on]
+      properties:
+        booking_id:
+          type: integer
+        username:
+          type: string
+        trek_name:
+          type: string
+        location:
+          type: string
+        booking_date:
+          type: string
+          format: date
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+        payment_status:
+          $ref: '#/components/schemas/PaymentStatus'
+        trek_status:
+          $ref: '#/components/schemas/TrekStatus'
+        completed_on:
+          type: string
+          format: date
+          nullable: true
+          description: Date the trek was completed, or `null`
+    TrekkerBooking:
+      type: object
+      required: [booking_id, trek_name, location, difficulty, duration_days,
+                 start_date, end_date, booking_date, status, payment_status, fee,
+                 trek_status, completed_on, can_cancel]
+      properties:
+        booking_id:
+          type: integer
+        trek_name:
+          type: string
+        location:
+          type: string
+        difficulty:
+          $ref: '#/components/schemas/Difficulty'
+        duration_days:
+          type: integer
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+        booking_date:
+          type: string
+          format: date
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+        payment_status:
+          $ref: '#/components/schemas/PaymentStatus'
+        fee:
+          type: integer
+          description: Fixed booking fee in INR (`BOOKING_FEE`)
+          example: 500
+        trek_status:
+          $ref: '#/components/schemas/TrekStatus'
+        completed_on:
+          type: string
+          format: date
+          nullable: true
+        can_cancel:
+          type: boolean
+          description: '`true` if the booking is `Booked` and the trek is neither `Ongoing` nor `Completed`'
+    PaymentRequest:
+      type: object
+      required: [method]
+      properties:
+        method:
+          $ref: '#/components/schemas/PaymentMethod'
+
+    # ---- Admin dashboard / analytics ---------------------------------------
+    TrekStatusCounts:
+      type: object
+      required: [Pending, Approved, Open, Closed, Ongoing, Completed]
+      properties:
+        Pending:
+          type: integer
+        Approved:
+          type: integer
+        Open:
+          type: integer
+        Closed:
+          type: integer
+        Ongoing:
+          type: integer
+        Completed:
+          type: integer
+    BookingStatusCounts:
+      type: object
+      required: [Booked, Cancelled, Completed]
+      properties:
+        Booked:
+          type: integer
+        Cancelled:
+          type: integer
+        Completed:
+          type: integer
+    AdminDashboard:
+      type: object
+      required: [total_treks, total_users, total_staff, total_bookings,
+                 treks_by_status, bookings_by_status, popular_treks]
+      properties:
+        total_treks:
+          type: integer
+        total_users:
+          type: integer
+          description: Number of users with the role `Trekker`
+        total_staff:
+          type: integer
+        total_bookings:
+          type: integer
+        treks_by_status:
+          $ref: '#/components/schemas/TrekStatusCounts'
+        bookings_by_status:
+          $ref: '#/components/schemas/BookingStatusCounts'
+        popular_treks:
+          type: array
+          maxItems: 5
+          items:
+            $ref: '#/components/schemas/PopularTrek'
+    MonthlyStat:
+      type: object
+      required: [month, bookings, treks_completed, participants]
+      properties:
+        month:
+          type: string
+          description: Month label in `Mon YYYY` format
+          example: Nov 2026
+        bookings:
+          type: integer
+          description: Bookings made during the month
+        treks_completed:
+          type: integer
+          description: Treks completed during the month
+        participants:
+          type: integer
+          description: Completed bookings on treks completed during the month
+    TrekParticipation:
+      type: object
+      required: [name, status, registered, completed, cancelled, slots_left, filled]
+      properties:
+        name:
+          type: string
+        status:
+          $ref: '#/components/schemas/TrekStatus'
+        registered:
+          type: integer
+          description: Number of bookings that are not cancelled
+        completed:
+          type: integer
+        cancelled:
+          type: integer
+        slots_left:
+          type: integer
+        filled:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Percentage filled, rounded, calculated as `registered / (registered + slots_left)`
+    AdminAnalytics:
+      type: object
+      required: [monthly, participation, popular_treks, bookings_by_status,
+                 paid_bookings, revenue]
+      properties:
+        monthly:
+          type: array
+          minItems: 6
+          maxItems: 6
+          items:
+            $ref: '#/components/schemas/MonthlyStat'
+        participation:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/TrekParticipation'
+        popular_treks:
+          type: array
+          maxItems: 5
+          items:
+            $ref: '#/components/schemas/PopularTrek'
+        bookings_by_status:
+          $ref: '#/components/schemas/BookingStatusCounts'
+        paid_bookings:
+          type: integer
+        revenue:
+          type: integer
+          description: '`paid_bookings × 500` (INR)'
+
+    # ---- Trek Staff ---------------------------------------------------------
+    StaffTrek:
+      description: Trek as staff endpoints return it
+      allOf:
+        - $ref: '#/components/schemas/TrekBase'
+        - type: object
+          required: [completed_on, registered_count, next_statuses]
+          properties:
+            completed_on:
+              type: string
+              format: date
+              nullable: true
+            registered_count:
+              type: integer
+              description: Number of bookings that are not cancelled
+            next_statuses:
+              type: array
+              description: Statuses this trek can be changed to with `PUT /api/staff/treks/{trek_id}/status`
+              items:
+                $ref: '#/components/schemas/TrekStatus'
+    StaffDashboard:
+      type: object
+      required: [staff_name, total_treks, total_registered, treks]
+      properties:
+        staff_name:
+          type: string
+        total_treks:
+          type: integer
+        total_registered:
+          type: integer
+          description: Total of `registered_count` across all assigned treks
+        treks:
+          type: array
+          items:
+            $ref: '#/components/schemas/StaffTrek'
+    Participant:
+      type: object
+      required: [booking_id, username, email, booking_date, status, payment_status]
+      properties:
+        booking_id:
+          type: integer
+        username:
+          type: string
+        email:
+          type: string
+          format: email
+        booking_date:
+          type: string
+          format: date
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+        payment_status:
+          $ref: '#/components/schemas/PaymentStatus'
+    StaffTrekDetail:
+      allOf:
+        - $ref: '#/components/schemas/StaffTrek'
+        - type: object
+          required: [participants]
+          properties:
+            participants:
+              type: array
+              description: All bookings for the trek, including cancelled ones, ordered by booking date
+              items:
+                $ref: '#/components/schemas/Participant'
+    UpdateSlotsRequest:
+      type: object
+      required: [available_slots]
+      properties:
+        available_slots:
+          type: integer
+          minimum: 0
+          description: A numeric string is also accepted
+    UpdateStatusRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          description: Must be one of the trek's `next_statuses`
+          enum: [Open, Closed, Ongoing, Completed]
+
+    # ---- Trekker ------------------------------------------------------------
+    TrekkerDashboard:
+      type: object
+      required: [open_treks, booked_treks, completed_treks]
+      properties:
+        open_treks:
+          type: integer
+        booked_treks:
+          type: integer
+        completed_treks:
+          type: integer
+    TrekkerTrek:
+      description: Trek as `GET /api/trekker/treks` returns it
+      allOf:
+        - $ref: '#/components/schemas/TrekBase'
+        - type: object
+          required: [booked]
+          properties:
+            booked:
+              type: boolean
+              description: '`true` if the caller has a booking for this trek that is not cancelled'
+    ExportStartedResponse:
+      type: object
+      required: [task_id, message]
+      properties:
+        task_id:
+          type: string
+          description: Celery task id
+          example: 5f0c8a5e-1c2b-4d4e-9a77-2b1f3e0b6c11
+        message:
+          type: string
+          example: Your export has started. You will also get an email when it is ready.
+    ExportStatusResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [pending, done, failed]
